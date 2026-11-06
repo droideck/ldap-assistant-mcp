@@ -78,9 +78,19 @@ The `tool_navigator` prompt gives a complete tool map for a stated goal."""
 async def _server_lifespan(server) -> AsyncIterator[dict]:
     """FastMCP lifespan: log startup, clean up temp dirs on shutdown."""
     _server_logger.info("server_starting")
+    collector = getattr(server, '_metrics_collector', None)
+    if collector is not None:
+        collector.start()
     try:
         yield {}
     finally:
+        if collector is not None:
+            from anyio import CancelScope, to_thread
+            # FastMCP 2 closes in-process transports inside a cancelled AnyIO
+            # scope. Shield bounded flushing so the writer and file lock end
+            # with the lifespan on both supported FastMCP major versions.
+            with CancelScope(shield=True):
+                await to_thread.run_sync(collector.close)
         from ldap_assistant_mcp.dirsrv_mcp.archive.loader import cleanup_temp_dirs
 
         cleanup_temp_dirs()
@@ -114,6 +124,10 @@ class DirSrvMCP(LDAPAssistantMCP):
         # Use provided settings, loaded settings, or defaults
         # Note: We use _mcp_settings to avoid conflict with FastMCP's settings property
         self._mcp_settings = settings or loaded_settings or MCPSettings.from_env()
+        from ldap_assistant_mcp.metrics.settings import metrics_settings
+        metrics_settings({key: getattr(self._mcp_settings, key) for key in
+                          ('metrics_enabled', 'metrics_file', 'metrics_max_bytes')})
+        self._metrics_collector = None
 
         # Tools that scan all servers or parse large archives get extra time
         _max_t = self._mcp_settings.max_tool_timeout
@@ -134,6 +148,12 @@ class DirSrvMCP(LDAPAssistantMCP):
             ),
             ResponseSizeMiddleware(),
         ]
+        if self._mcp_settings.metrics_enabled:
+            from ldap_assistant_mcp.metrics.collector import Collector
+            from ldap_assistant_mcp.metrics.middleware import MetricsMiddleware
+            self._metrics_collector = Collector(self, self._mcp_settings.metrics_file,
+                                                self._mcp_settings.metrics_max_bytes)
+            middleware.insert(0, MetricsMiddleware(self._metrics_collector))
 
         super().__init__(
             name=name,
@@ -178,6 +198,9 @@ class DirSrvMCP(LDAPAssistantMCP):
 
         self._register_prompts()
         self._register_tools()
+        if self._metrics_collector is not None:
+            from ldap_assistant_mcp.metrics.tools import register_metrics_tools
+            register_metrics_tools(self, self._metrics_collector)
         self._register_resources()
 
     @property

@@ -8,6 +8,14 @@ Broad hardening pass across diagnostic truthfulness, security and privacy,
 log handling, release safety, and the support-case and operability surfaces.
 Highlights:
 
+### Optional local metrics
+- Disabled-by-default JSONL activity collection for 389 DS tools, with bounded
+  storage, session-scoped repeat accounting, and separate optional feedback.
+- `get_metrics_activity` and `record_metrics_feedback` are available only when
+  collection is enabled. `metrics-report FILE... [--json]` summarizes local files
+  without loading LDAP configuration. Runtime and caller feedback are never
+  presented as measured engineer effort or time saved.
+
 ### Fixed - trust
 - Diagnostic summaries (`first_look`, `run_healthcheck`, `get_performance_summary`,
   `list_replication_conflicts`, `analyze_index_configuration`, `validate_configuration`)

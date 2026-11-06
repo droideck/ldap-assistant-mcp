@@ -8,6 +8,22 @@ This documentation covers the `dirsrv_mcp` provider which uses [lib389](https://
 
 ---
 
+## Optional local metrics
+
+When `metrics_enabled` is true, two additional tools are available. Neither
+contacts LDAP. See [metrics configuration and methodology](../../../docs/METRICS.md).
+
+- `get_metrics_activity(limit=20)`: safe summaries and opaque call IDs from this
+  MCP session, plus collector status. Maximum request: 100 calls; retention: the
+  latest 256 diagnostic calls. Metrics administration is not included in this list.
+- `record_metrics_feedback(call_ids, usefulness="unknown", verification="unknown",
+  rework="unknown", fallback="unknown", reporter="unknown")`: append enum-only
+  feedback for 1–100 recent call IDs. No free text or time tracking. Reporter is
+  caller-declared, and assistant assessments are not human confirmation. Identical
+  submissions reuse a receipt; conflicting assessments remain separate records.
+  This tool has `readOnlyHint=false` because it writes the local metrics file;
+  directory diagnostics remain read-only.
+
 ## Health & Diagnostics
 
 ### server_health()

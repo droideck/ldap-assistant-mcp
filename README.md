@@ -169,7 +169,9 @@ When privacy mode is enabled (default):
 
 ### Data handling
 
-- **No telemetry.** The server collects nothing and phones home to no one.
+- **Local metrics are opt-in.** Collection is disabled by default. When enabled,
+  content-free activity records and optional feedback stay in an explicitly
+  configured local JSONL file. Nothing is uploaded. See [Metrics](docs/METRICS.md).
 - **Everything runs locally.** Directory data is read from your LDAP servers, local instances, or archive files and returned only to your MCP client — which forwards tool results to whatever LLM you have configured. Privacy mode (on by default) redacts sensitive values before they leave the server process.
 - **Credentials** stay in your local `servers.json` / environment variables; they are never included in tool output and tool errors are sanitized.
 
@@ -216,6 +218,9 @@ When privacy mode is enabled (default):
 | `LDAP_MCP_DEBUG` | `false` | Enable debug logging and tracebacks in tool errors |
 | `LDAP_MCP_TOOL_TIMEOUT` | `30` | Per-tool-call timeout in seconds |
 | `LDAP_MCP_MAX_TOOL_TIMEOUT` | `120` | Timeout ceiling for heavy tools (`first_look`, archive comparison, …) |
+| `LDAP_MCP_METRICS_ENABLED` | `false` | Enable local activity metrics and optional feedback tools (389 DS only) |
+| `LDAP_MCP_METRICS_FILE` | unset | Explicit local JSONL destination; required when metrics are enabled |
+| `LDAP_MCP_METRICS_MAX_BYTES` | `52428800` | File size cap; collection stops at the cap without deleting existing records |
 | `LDAP_CONNECT_TIMEOUT` | `30` | LDAP network/operation timeout in seconds (prevents hangs on unreachable servers) |
 
 Single-server fallback (used only when `LDAP_SERVERS_CONFIG` is not set):

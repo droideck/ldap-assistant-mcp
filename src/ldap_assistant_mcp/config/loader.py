@@ -74,7 +74,7 @@ class ServerListConfig:
                     server_dict["instance_name"] = s.instance_name
             server_list.append(server_dict)
         result = {"servers": server_list}
-        if self.settings.expose_sensitive_data:
+        if self.settings != MCPSettings():
             result["settings"] = self.settings.to_dict()
         return result
 
@@ -590,7 +590,7 @@ def _settings_from_dict(data: Dict[str, Any]) -> MCPSettings:
         LDAP_MCP_DEBUG: true/false
     """
     # Start with environment-based defaults
-    env_settings = MCPSettings.from_env()
+    env_settings = MCPSettings.from_env(metrics_overrides=data)
 
     # Override with config file values if present
     if "expose_sensitive_data" in data:
@@ -618,4 +618,7 @@ def _settings_from_dict(data: Dict[str, Any]) -> MCPSettings:
         debug=debug,
         tool_timeout=tool_timeout,
         max_tool_timeout=max_tool_timeout,
+        metrics_enabled=env_settings.metrics_enabled,
+        metrics_file=env_settings.metrics_file,
+        metrics_max_bytes=env_settings.metrics_max_bytes,
     )

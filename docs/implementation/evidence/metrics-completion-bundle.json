@@ -1,0 +1,37 @@
+{
+  "base_head": "70371374fde3ca4ad4d0ef132a527a50d5e5f8e7",
+  "baseline_sha256": "e53c4d37b0304dd70a54bdb70bee84f90feb793ac4388120e8cbc3c35096a2c8",
+  "completion_metadata": {
+    "docs/ROADMAP-1.0.md": "bfebe30d1c1f1c91ce2a4c2aa1c2f342fe8204cec398b80f38b800f7bebdf601",
+    "docs/implementation/metrics-exec-plan.md": "a24868a1f84c551087d89aa3e2121c492dca5b690c80e8a6e0f9dfa55b799ddf"
+  },
+  "metadata_change_scope": "Execution results/review/completion status only; acceptance requirements and product/test content unchanged.",
+  "review_artifact": {
+    "docs/implementation/reviews/metrics-review.md": "cdef4e28b109b64eeb8078926d3b1552ff2ababccd64528f07ddfb069d17c6ba"
+  },
+  "reviewed_candidate_sha256": "d97264830c26b7a90d5cfeab0c7fc9dc825fdaffc3594526897673cbcafeb5f0",
+  "reviewed_content": {
+    "CHANGELOG.md": "5e94ca646f8de57af66bfc7054f956647c7563c6f4ab8a4c49464178654e9634",
+    "README.md": "f1e84b8bec65bf695798271867ba59b26f7c2ea4943cf07c3864bf6b8249d9dc",
+    "docs/METRICS.md": "7696e52b5adb7412d02d13b0444c2f616c3e6d60d91a17d8a7a2f297e12fb4b6",
+    "server.json": "a3dd3332e5fc08baf423d497ca8719d4f1529be62b485bc31cdf53bdc9b4bc99",
+    "src/ldap_assistant_mcp/config/loader.py": "ee576325ac8886527a9016d699767d4273eedd9ee79b0ea671287122fe1910a0",
+    "src/ldap_assistant_mcp/core.py": "87ca07b9137ff62b78b77b7b5ee2a4fc9fbda4f15f774209daf74f5a92f93259",
+    "src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md": "4c508a76845bda70d6e69f18eaadf34ded13a31966286e4bf085e2cde85832af",
+    "src/ldap_assistant_mcp/dirsrv_mcp/server.py": "fc53275732ffd4008c9ba596817a19d2d95ba5bd4f33d0fabfcd5e7a963d6d12",
+    "src/ldap_assistant_mcp/main.py": "9b44447fc1cd00e2e1292e4f2e8f66fd5e30dd4cefb0c7928024e6c48b0a1e38",
+    "src/ldap_assistant_mcp/metrics/__init__.py": "51541e34c09ada3336ff4fcfb51ee9d1e78d756f48315ba86f9b7182ac22d0f9",
+    "src/ldap_assistant_mcp/metrics/collector.py": "8cf131b23edb04f7f15463858a71b72ff07e658b70a4574723fd19956ff2b714",
+    "src/ldap_assistant_mcp/metrics/events.py": "065a360dc8ac87746e63751ca5ffccae22780caae2ec5bf49af58284e4d54f88",
+    "src/ldap_assistant_mcp/metrics/middleware.py": "a12e27f21f4eafb5cdd84092a74f312a362ea6bdd78f172df01efe80b945420e",
+    "src/ldap_assistant_mcp/metrics/registry.py": "4873780949bd85b18fd7bb6d6ce6ece8cf96c0760a42b15c2d6699d4f570d20f",
+    "src/ldap_assistant_mcp/metrics/reporting.py": "67a33241ce79bd881ba732bc0c6914f4ee93ce6f66ac9c9d1e9b6908747290d5",
+    "src/ldap_assistant_mcp/metrics/settings.py": "6b6a6e591c256b21eaf3d4eefcd89a64fb47e263088c8c9f5902311a385345a7",
+    "src/ldap_assistant_mcp/metrics/storage.py": "ffa5e253444923dbed4432cd9ba13c545d03f3f30ab0bb02da0e895525906453",
+    "src/ldap_assistant_mcp/metrics/tools.py": "c2f38ef85f4fa9ee9da839872442004113604fe03263157b44f24c37dde0bc85",
+    "tests/metrics/conftest.py": "8fbe712f5586240bbf4c3b2ad44331021da4e9e1a6ee2f151080605ce72f339c",
+    "tests/metrics/test_runtime.py": "ca25ab62249f834cfac8b75782054303eae941f17df715d8a1696350c41e8841",
+    "tests/metrics/test_storage_reporting.py": "2c654b17e1754533c4f37189d990f32fe6bb1f1493fa751340d3b6f01acb84ac"
+  },
+  "reviewer_task_id": "01a1b2fb-2628-73b3-a48c-8094ae158b66"
+}

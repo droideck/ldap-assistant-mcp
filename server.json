@@ -26,6 +26,27 @@
           "isRequired": true,
           "isSecret": false,
           "format": "filepath"
+        },
+        {
+          "name": "LDAP_MCP_METRICS_ENABLED",
+          "description": "Opt in to local content-free activity metrics for 389 DS tools (default false); no uploads",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "false"
+        },
+        {
+          "name": "LDAP_MCP_METRICS_FILE",
+          "description": "Local JSONL output file; required when metrics collection is enabled",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
+        },
+        {
+          "name": "LDAP_MCP_METRICS_MAX_BYTES",
+          "description": "Stop collection at this file size without deleting existing records (default 52428800 bytes)",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "52428800"
         }
       ]
     }

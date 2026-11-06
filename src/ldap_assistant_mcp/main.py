@@ -436,7 +436,11 @@ def _run_cli(args: List[str]) -> int:
         "--version", action="version", version=f"ldap-assistant-mcp {__version__}"
     )
 
-    sub = parser.add_subparsers(dest="command", metavar="{doctor,support-bundle}")
+    sub = parser.add_subparsers(dest="command", metavar="{doctor,support-bundle,metrics-report}")
+
+    metrics_p = sub.add_parser('metrics-report', help='Summarize local metrics without loading LDAP configuration')
+    metrics_p.add_argument('files', nargs='+', metavar='FILE')
+    metrics_p.add_argument('--json', action='store_true', dest='as_json')
 
     doctor_p = sub.add_parser(
         "doctor",
@@ -474,6 +478,12 @@ def _run_cli(args: List[str]) -> int:
     )
 
     ns = parser.parse_args(args)
+
+    if ns.command == 'metrics-report':
+        from ldap_assistant_mcp.metrics.reporting import build_report, render_text
+        report = build_report(ns.files)
+        print(json.dumps(report, indent=2, sort_keys=True) if ns.as_json else render_text(report))
+        return 2 if report['data_quality'] == 'incomplete' else 0
 
     if ns.command == "doctor":
         return _cmd_doctor(ns.config, as_json=ns.as_json, connect=ns.connect)

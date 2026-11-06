@@ -305,6 +305,9 @@ class MCPSettings:
     debug: bool = False
     tool_timeout: float = 30.0
     max_tool_timeout: float = 120.0
+    metrics_enabled: bool = False
+    metrics_file: Optional[str] = None
+    metrics_max_bytes: int = 50 * 1024 * 1024
 
     # Future: Allow write/modify operations (create users, modify config, etc.)
     # allow_write_operations: bool = False
@@ -313,7 +316,7 @@ class MCPSettings:
     # allow_task_operations: bool = False
 
     @classmethod
-    def from_env(cls) -> "MCPSettings":
+    def from_env(cls, *, metrics_overrides=None) -> "MCPSettings":
         """Create settings from environment variables.
 
         Environment variables:
@@ -337,11 +340,14 @@ class MCPSettings:
         except (ValueError, TypeError):
             max_tool_timeout = 120.0
 
+        from ldap_assistant_mcp.metrics.settings import metrics_settings
+
         return cls(
             expose_sensitive_data=expose_sensitive,
             debug=debug,
             tool_timeout=tool_timeout,
             max_tool_timeout=max_tool_timeout,
+            **metrics_settings(metrics_overrides),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -351,6 +357,9 @@ class MCPSettings:
             "debug": self.debug,
             "tool_timeout": self.tool_timeout,
             "max_tool_timeout": self.max_tool_timeout,
+            "metrics_enabled": self.metrics_enabled,
+            "metrics_file": self.metrics_file,
+            "metrics_max_bytes": self.metrics_max_bytes,
             # "allow_write_operations": self.allow_write_operations,
             # "allow_task_operations": self.allow_task_operations,
         }

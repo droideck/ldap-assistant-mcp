@@ -1,0 +1,64 @@
+{
+  "authority": "User-approved metrics plan and explicit exception to retired admission protocol; baseline, tests and independent read-only review retained.",
+  "base_head": "70371374fde3ca4ad4d0ef132a527a50d5e5f8e7",
+  "baseline_sha256": "e53c4d37b0304dd70a54bdb70bee84f90feb793ac4388120e8cbc3c35096a2c8",
+  "commands": [
+    {
+      "command": ".venv/bin/pytest -m \"not live\" -q --tb=short",
+      "cwd": ".",
+      "deselected": 114,
+      "environment": "LDAP_* removed from child environment",
+      "exit_code": 0,
+      "log_sha256": "8d56e5cb1828b5b45edbe05a17edf53373a31773900af46d639c15c4c8ca8fee",
+      "passed": 1435,
+      "skipped": 24,
+      "warnings": 11
+    },
+    {
+      "command": "env -u LDAP_SERVERS_CONFIG PYTHONPATH=/private/tmp/ldap-metrics-fastmcp2:src .venv/bin/python -m pytest tests/metrics tests/dirsrv_mcp/test_middleware_runtime.py -q --tb=short --show-capture=no",
+      "cwd": ".",
+      "exit_code": 0,
+      "fastmcp": "2.13.0",
+      "passed": 40,
+      "warnings": 2
+    },
+    {
+      "command": ".venv/bin/ruff check src tests",
+      "cwd": ".",
+      "exit_code": 0
+    },
+    {
+      "command": "git diff --check",
+      "cwd": ".",
+      "exit_code": 0
+    },
+    {
+      "command": "uv lock --check --offline --cache-dir /private/tmp/ldap-metrics-uv-cache",
+      "cwd": ".",
+      "exit_code": 0
+    }
+  ],
+  "completion_bundle_sha256": "d62e1b6cba3c64b09fd0d1cc6c5c1f7220db27590981dfe73886876f370fcdd4",
+  "date": "2026-11-06",
+  "limitations": [
+    "Live/container integration not run; 24 existing integration-dependent skips and 114 live deselections are not live coverage. All 33 metrics tests ran.",
+    "Protected/ignored real configurations and customer archives were not inspected and are unverified.",
+    "Pilot calibration, collection in a managed MCP client, rollout and ROI evaluation were not performed."
+  ],
+  "next_candidate": "Pilot calibration and operational collection setup after separately authorized integration into a clean checkout.",
+  "review": {
+    "artifact": "docs/implementation/reviews/metrics-review.md",
+    "deselected": 22,
+    "exit_code": 0,
+    "independent_command": "PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest tests/metrics/test_runtime.py -k explicit_evidence_adapters -p no:cacheprovider -s -q",
+    "passed": 6,
+    "runtime": "Separate codex exec --sandbox read-only --ignore-user-config --ephemeral; denied temporary writes independently observed",
+    "task_id": "01a1b2fb-2628-73b3-a48c-8094ae158b66",
+    "transcript_sha256": "7bc899b2ea3161f297b99dc6b35c96ff0acc95767ffc7a9b4ceec304fdabffb9",
+    "unresolved_material_findings": 0,
+    "verdict": "approve"
+  },
+  "reviewed_candidate_sha256": "d97264830c26b7a90d5cfeab0c7fc9dc825fdaffc3594526897673cbcafeb5f0",
+  "rollback": "Disable metrics_enabled; retain existing operator metrics files. Reverse only task-owned changes against baseline.",
+  "status": "completed_local_uncommitted"
+}
