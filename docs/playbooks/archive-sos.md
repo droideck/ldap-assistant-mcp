@@ -46,6 +46,44 @@ Add an archive entry to `servers.json` (no credentials needed):
 - For a logs-only or unusually laid-out extract, `config_path` and
   `logs_path` can point at the directories explicitly.
 
+## Investigate slow searches from the command line
+
+Select the affected instance in the inventory and use the incident times from
+the operator. The following command checks Sunday, November 29, 10:00–10:10
+a.m. Pacific. It runs locally without an MCP client, Goose, or a model.
+
+```sh
+ldap-assistant-mcp slow-searches --config servers.json --server customer-sos \
+  --start 2026-11-29T18:00:00Z --end 2026-11-29T18:10:00Z
+```
+
+Add `--json` for the structured report. An MCP client can call
+`investigate_slow_searches` with the same `server_name`, `start`, and `end`.
+Both scan the current access log and available rotations. The denominator is
+completed searches with a usable server-side `etime` in the inclusive window.
+A search is slow when its own `RESULT` has tag 101 and `etime > 1` second.
+Tag 97 identifies a bind. A request that never logged a completion contributes
+no timing. Index notes describe the cited operation and do not establish a cause.
+
+Each citation identifies a physical line or line range in the selected
+instance's decompressed access log. From its log directory, compare the
+reported SHA-256 and inspect the cited records. For example, the slow-search
+fixture cites lines 4 and 6 of this rotation.
+
+```sh
+gzip -dc access.20261129-102000.gz | sha256sum
+gzip -dc access.20261129-102000.gz | sed -n '4p;6p'
+```
+
+For an uncompressed file, run `sha256sum access` and `sed` directly on the
+file. For an unusual rotation name, the report gives a source number and
+digest. Number the rotations in filename order starting at one, with the
+current file last. Counts cover every matching record. Citations show at
+most five per result type in each of the slow, within-threshold, and untimed
+groups. The CLI exits 0 for a complete reading of the supplied evidence and
+2 for a partial or unavailable finding. Check the reported gaps before using
+a count. The archive can only account for the log files it contains.
+
 ## Step 1 — Inventory: `analyze_archive`
 
 > *"Analyze the customer-sos archive — what are we looking at?"*

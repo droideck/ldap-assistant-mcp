@@ -663,7 +663,19 @@ analyze_access_log(
 )
 ```
 
-**Returns:** Operation counts, result code distribution, and time-based statistics.
+Returns operation counts, result code distribution, and time-based statistics.
+The `result_timing` field groups matching completions by LDAP response type
+and includes bounded source references. An `operation="SRCH"` filter selects
+requests. Use the archive workflow below to investigate completed searches.
+
+### investigate_slow_searches(server_name, start, end)
+
+Count completed searches with a server-side duration over one second. Supply
+an archive alias and absolute ISO timestamps with UTC offsets. The tool reads
+current and rotated access logs and returns a finding, measured and missing
+durations, evidence gaps, and references to the decompressed records. Works in
+privacy mode. The standalone `slow-searches` command produces the same report.
+See the [archive playbook](../../../docs/playbooks/archive-sos.md#investigate-slow-searches-from-the-command-line).
 
 ---
 

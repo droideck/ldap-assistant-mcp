@@ -136,6 +136,7 @@ class DirSrvMCP(LDAPAssistantMCP):
             "run_healthcheck": _max_t,
             "compare_dse_configs": _max_t,
             "analyze_archive": _max_t,
+            "investigate_slow_searches": _max_t,
             "get_replication_topology": _max_t,
         }
 
@@ -466,8 +467,9 @@ class DirSrvMCP(LDAPAssistantMCP):
                         "I'll use `analyze_error_log` to look for error severity distribution, "
                         "component breakdown, and common patterns.\n\n"
                         "**Step 4: Analyze access patterns**\n"
-                        "I'll use `analyze_access_log` to check for failed operations, slow queries, "
-                        "and unindexed searches.\n\n"
+                        "I'll use `analyze_access_log` to check for failed operations and unindexed searches. "
+                        "For slow searches, I'll use `investigate_slow_searches` with the archive alias "
+                        "and the reported start and end times, and include its source references.\n\n"
                         "**Step 5: Review recent changes**\n"
                         "If an audit log is available, I'll use `analyze_audit_log` to review change "
                         "type distribution and actor activity.\n\n"

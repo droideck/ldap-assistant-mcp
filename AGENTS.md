@@ -4,20 +4,18 @@
 
 Work on this repository as a support-grade diagnostic product. Favor truthful evidence, privacy, compatibility, and reproducible verification over speed or feature count.
 
-For any code implementation task derived from the global audit, explicitly invoke `$execute-ldap-assistant-plan` with one bounded task ID. Do not implement the whole audit or begin a second roadmap task in the same run. Preparing a future packet is a separate product-code-read-only planning task that uses `docs/implementation/templates/`.
+The audit-task control plane (`$execute-ldap-assistant-plan`, `docs/implementation/tasks/`, `docs/implementation/ROADMAP.json`) is **parked**: audit tasks T001–T015 are implemented and their machinery was retired with the July 2026 history reshape. Do not invoke the skill unless it has been regenerated against `docs/ROADMAP-1.0.md` and a specific task packet is supplied. `docs/implementation/templates/` remains available for authoring future task packets.
 
 ## Durable sources
 
 Use each source for its declared purpose:
 
 1. The current user request defines authority and delivery scope.
-2. `docs/implementation/tasks/<TASK_ID>.json` defines the admitted implementation task.
-3. `docs/implementation/exec-plans/<TASK_ID>.md` is the living execution record; follow `PLANS.md`.
-4. `docs/implementation/ROADMAP.json` defines task state, dependencies, and the active task.
-5. `docs/GLOBAL_AUDIT_AND_IMPROVEMENT_PLAN.md` defines remediation intent and audit findings.
-6. Current source, runtime behavior, and executable reproductions define what the repository actually does now.
+2. `docs/ROADMAP-1.0.md` defines release milestones, scope decisions, and the 1.0 gates; it is the single living release plan.
+3. `docs/archive/GLOBAL_AUDIT_2026-07.md` (archived) records the July 2026 audit findings; `docs/archive/ROADMAP-audit-2026-07.json.md` (archived) records the final T001–T015 task state; `docs/archive/IMPROVEMENT-PLAN-0.5.md` (archived) records the 0.5.0 release-readiness plan. Archived documents are historical evidence, not active instructions.
+4. Current source, runtime behavior, and executable reproductions define what the repository actually does now.
 
-Line numbers and conclusions in the audit were recorded at commit `2bbb6f1b2ece167184442162d3cf7fd008696505`; revalidate them against the current tree. Existing docs and tests may encode known defects. A green legacy test never overrides a task invariant or a reproduced failure.
+Line numbers and conclusions in the archived audit were recorded at commit `2bbb6f1b2ece167184442162d3cf7fd008696505`; revalidate them against the current tree. Existing docs and tests may encode known defects. A green legacy test never overrides a roadmap invariant or a reproduced failure.
 
 ## Mandatory preflight
 

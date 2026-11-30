@@ -391,6 +391,28 @@ def _cmd_check_config(config_path: Optional[str]) -> int:
     return 0
 
 
+def _cmd_slow_searches(ns) -> int:
+    from ldap_assistant_mcp.config.loader import load_config
+    from ldap_assistant_mcp.dirsrv_mcp.connection import ConnectionManager
+    from ldap_assistant_mcp.dirsrv_mcp.tools.logs import archive_slow_searches
+    from ldap_assistant_mcp.dirsrv_mcp.tools.result_timing import render_slow_searches
+    from ldap_assistant_mcp.lib.envelope import CODE_INVALID_CONFIG
+
+    try:
+        config = load_config(config_file=ns.config)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+        report = {"type": "slow_search_report", "evidence_status": "unavailable",
+                  "error_code": CODE_INVALID_CONFIG, "error": "Cannot load the server inventory."}
+    else:
+        manager = ConnectionManager()
+        for server in config.servers:
+            if server.name == ns.server:
+                manager.add_server(server)
+        report = archive_slow_searches(manager, ns.server, ns.start, ns.end)
+    print(json.dumps(report, indent=2) if ns.as_json else render_slow_searches(report))
+    return 0 if report["evidence_status"] == "complete" else 2
+
+
 def _cmd_list_tools(config_path: Optional[str]) -> int:
     """Exit codes: 0 listed, 1 config error."""
     from ldap_assistant_mcp.dirsrv_mcp.tools.capabilities import registered_tools
@@ -436,7 +458,14 @@ def _run_cli(args: List[str]) -> int:
         "--version", action="version", version=f"ldap-assistant-mcp {__version__}"
     )
 
-    sub = parser.add_subparsers(dest="command", metavar="{doctor,support-bundle,metrics-report}")
+    sub = parser.add_subparsers(dest="command")
+
+    slow_p = sub.add_parser("slow-searches", help="Investigate completed searches in a 389 DS archive")
+    slow_p.add_argument("--config", metavar="PATH", default=argparse.SUPPRESS)
+    slow_p.add_argument("--server", required=True, help="Archive alias in the inventory")
+    slow_p.add_argument("--start", required=True, help="Inclusive ISO timestamp with UTC offset")
+    slow_p.add_argument("--end", required=True, help="Inclusive ISO timestamp with UTC offset")
+    slow_p.add_argument("--json", action="store_true", dest="as_json")
 
     metrics_p = sub.add_parser('metrics-report', help='Summarize local metrics without loading LDAP configuration')
     metrics_p.add_argument('files', nargs='+', metavar='FILE')
@@ -479,6 +508,8 @@ def _run_cli(args: List[str]) -> int:
 
     ns = parser.parse_args(args)
 
+    if ns.command == "slow-searches":
+        return _cmd_slow_searches(ns)
     if ns.command == 'metrics-report':
         from ldap_assistant_mcp.metrics.reporting import build_report, render_text
         report = build_report(ns.files)

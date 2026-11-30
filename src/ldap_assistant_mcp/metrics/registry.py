@@ -9,7 +9,7 @@ CATEGORIES = {
                       'validate_configuration', 'list_indexes', 'analyze_index_configuration'},
     'logs': {'parse_access_log', 'parse_error_log', 'parse_audit_log', 'analyze_access_log',
              'analyze_error_log', 'analyze_audit_log', 'find_unindexed_searches',
-             'inspect_log_coverage', 'correlate_incident_window'},
+             'inspect_log_coverage', 'correlate_incident_window', 'investigate_slow_searches'},
     'comparison': {'compare_dse_configs', 'compare_server_configurations'},
     'archive_intake': {'analyze_archive'},
     'evidence_handoff': {'collect_case_snapshot', 'render_case_packet'},

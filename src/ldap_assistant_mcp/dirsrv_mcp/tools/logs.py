@@ -17,11 +17,13 @@ from __future__ import annotations
 import base64
 import glob as globmod
 import gzip
+import hashlib
 import heapq
 import json
 import math
 import os
 import re
+import tarfile
 import zlib
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -32,9 +34,17 @@ from pydantic import Field
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from ldap_assistant_mcp.dirsrv_mcp.archive.loader import _extract_instance_name
 from ldap_assistant_mcp.dirsrv_mcp.connection import is_archive_server, is_local_server
 from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import dn_equals, is_under_dn
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_tool_error
+from ldap_assistant_mcp.dirsrv_mcp.tools.result_timing import (
+    SLOW_SECONDS, ResultTimings, elapsed_seconds, search_finding,
+)
+from ldap_assistant_mcp.lib.envelope import (
+    CODE_CONNECTION_FAILED, CODE_INVALID_CONFIG, CODE_INVALID_INPUT, CODE_MODE_MISMATCH,
+    CODE_UNKNOWN_SERVER,
+)
 from ldap_assistant_mcp.lib.privacy import create_privacy_error
 
 if TYPE_CHECKING:
@@ -218,7 +228,7 @@ def _parse_log_timestamp(ts: str) -> Optional[datetime]:
 
     Returns None if the timestamp cannot be parsed.
     """
-    if not ts:
+    if not isinstance(ts, str) or not ts:
         return None
     ts = ts.strip().strip("[]").strip()
     if not ts:
@@ -231,22 +241,22 @@ def _parse_log_timestamp(ts: str) -> Optional[datetime]:
             return None
         frac = m.group("frac") or ""
         micro = int(frac[:6].ljust(6, "0")) if frac else 0
-        tzinfo = None
-        tz = m.group("tz")
-        if tz:
-            sign = 1 if tz[0] == "+" else -1
-            tzinfo = timezone(
-                sign * timedelta(hours=int(tz[1:3]), minutes=int(tz[3:5]))
-            )
         try:
+            tzinfo = None
+            tz = m.group("tz")
+            if tz:
+                sign = 1 if tz[0] == "+" else -1
+                tzinfo = timezone(
+                    sign * timedelta(hours=int(tz[1:3]), minutes=int(tz[3:5]))
+                )
             dt = datetime(
                 int(m.group("year")), month, int(m.group("day")),
                 int(m.group("hour")), int(m.group("minute")),
                 int(m.group("second")), micro, tzinfo=tzinfo,
             )
-        except ValueError:
+            return _to_naive_utc(dt)
+        except (OverflowError, ValueError):
             return None
-        return _to_naive_utc(dt)
 
     # Traditional audit log: time: 20240101100001
     if re.fullmatch(r"\d{14}", ts):
@@ -260,7 +270,7 @@ def _parse_log_timestamp(ts: str) -> Optional[datetime]:
     iso = re.sub(r"\s+([+-]\d{2}:?\d{2})$", r"\1", ts)
     try:
         return _to_naive_utc(datetime.fromisoformat(iso))
-    except ValueError:
+    except (OverflowError, ValueError):
         return None
 
 
@@ -348,10 +358,18 @@ def _parse_time_range(time_range: Optional[str], anchor: Optional[datetime] = No
     return _parse_user_bound(time_range, is_end=False), None
 
 
+def _nanosecond_remainder(stamp: str) -> int:
+    """The last three digits of DS nanosecond precision, lost by datetime."""
+    match = re.search(r":\d{2}[.,]\d{6}(\d{1,3})", stamp)
+    return int(match[1].ljust(3, "0")) if match else 0
+
+
 def _timestamp_in_range_known(
     ts: Optional[str],
     start: Optional[datetime],
     end: Optional[datetime],
+    start_ns: int = 0,
+    end_ns: int = 999,
 ) -> tuple:
     """Range-check a log timestamp, reporting whether it was parseable.
 
@@ -370,6 +388,10 @@ def _timestamp_in_range_known(
     if start and dt < start:
         return False, True
     if end and dt > end:
+        return False, True
+    if start_ns and dt == start and _nanosecond_remainder(ts) < start_ns:
+        return False, True
+    if end_ns < 999 and dt == end and _nanosecond_remainder(ts) > end_ns:
         return False, True
     return True, True
 
@@ -756,7 +778,7 @@ def _bump(counters: Optional[Dict[str, int]], key: str) -> None:
         counters[key] = counters.get(key, 0) + 1
 
 
-def _read_lines_single(path: str, counters: Optional[Dict[str, int]] = None):
+def _read_lines_single(path: str, counters: Optional[Dict[str, int]] = None, digest=None):
     """Stream lines from one (possibly gzipped) log file.
 
     Corrupt or unreadable files are recorded in *counters* and skipped so
@@ -764,8 +786,9 @@ def _read_lines_single(path: str, counters: Optional[Dict[str, int]] = None):
     the per-file decompression budget instead of expanding unbounded.
     """
     is_gz = path.endswith(".gz")
+    opener = gzip.open if is_gz else open
     try:
-        fh = gzip.open(path, "rt", errors="replace") if is_gz else open(path, "r", errors="replace")
+        fh = opener(path, "rb") if digest is not None else opener(path, "rt", errors="replace")
     except OSError:
         _bump(counters, "unreadable_files")
         return
@@ -778,6 +801,9 @@ def _read_lines_single(path: str, counters: Optional[Dict[str, int]] = None):
                     if read_bytes > _MAX_DECOMPRESSED_BYTES_PER_FILE:
                         _bump(counters, "decompression_truncated")
                         return
+                if digest is not None:
+                    digest.update(line)
+                    line = line.decode("utf-8", errors="replace")
                 yield line
         except (OSError, EOFError, zlib.error):
             # Truncated/corrupt gzip mid-stream: keep what was read
@@ -817,16 +843,18 @@ def _brace_delta(line: str) -> int:
 
 
 def _read_json_lines_single(path: str, counters: Dict[str, int]):
-    """Yield parsed entries from one JSON DS log file.
+    """Yield entries for callers that do not need their source locations."""
+    for _, _, entry in _json_records(_read_lines_single(path, counters), counters):
+        yield entry
 
-    Handles both NDJSON (one record per line) and pretty-printed JSON
-    (multi-line records starting with a bare ``{``). Malformed records are
-    counted in ``counters["malformed_lines"]`` and skipped.
-    """
+
+def _json_records(lines, counters: Dict[str, int]):
+    """Yield inclusive physical line ranges and entries for NDJSON or pretty JSON."""
     pretty: Optional[bool] = None
     buf: List[str] = []
     depth = 0
-    for line in _read_lines_single(path, counters):
+    first_line = 0
+    for number, line in enumerate(lines, 1):
         stripped = line.strip()
         if pretty is None:
             if not stripped:
@@ -841,12 +869,14 @@ def _read_json_lines_single(path: str, counters: Dict[str, int]):
                 _bump(counters, "malformed_lines")
                 continue
             if isinstance(entry, dict):
-                yield entry
+                yield number, number, entry
             else:
                 _bump(counters, "malformed_lines")
         else:
             if not buf and not stripped:
                 continue
+            if not buf:
+                first_line = number
             buf.append(line)
             depth += _brace_delta(line)
             if depth <= 0:
@@ -859,7 +889,7 @@ def _read_json_lines_single(path: str, counters: Dict[str, int]):
                     _bump(counters, "malformed_lines")
                     continue
                 if isinstance(entry, dict):
-                    yield entry
+                    yield first_line, number, entry
                 else:
                     _bump(counters, "malformed_lines")
             elif sum(len(chunk) for chunk in buf) > _MAX_JSON_RECORD_BYTES:
@@ -926,7 +956,8 @@ _ACCESS_TS_RE = re.compile(r"^\[(?P<timestamp>[^\]]+)\]\s*(?P<rest>.*)")
 _ACCESS_RESULT_RE = re.compile(
     r"err=(?P<err>\d+)\s+tag=(?P<tag>\d+)\s+nentries=(?P<nentries>\d+)"
 )
-_ACCESS_ETIME_RE = re.compile(r"etime=(?P<etime>[0-9.]+)")
+_ACCESS_ETIME_RE = re.compile(r"(?:^|\s)etime=(?P<etime>[0-9.]+)(?=\s|$)")
+_ACCESS_TAG_RE = re.compile(r"(?:^|\s)tag=(\d+)(?=\s|$)")
 # notes flags can be comma-combined (e.g. notes=P,U) — \w would stop at the comma
 _ACCESS_NOTES_RE = re.compile(r"notes=(?P<notes>[A-Z],?(?:[A-Z],?)*)")
 
@@ -936,8 +967,8 @@ _ACCESS_ACTIONS = {
 }
 
 
-def _json_entry_has_unindexed_note(jentry: Dict[str, Any]) -> bool:
-    """Check a JSON access-log entry for unindexed-search notes (U or A).
+def _index_notes(jentry: Dict[str, Any]) -> list[str]:
+    """Project only the U/A note codes from a traditional or JSON result.
 
     389 DS emits ``notes`` as an array of objects like
     ``[{"note": "U", "description": ...}]`` (accesslog.c); a plain string
@@ -945,15 +976,15 @@ def _json_entry_has_unindexed_note(jentry: Dict[str, Any]) -> bool:
     """
     notes = jentry.get("notes", "")
     if isinstance(notes, str):
-        return bool(notes) and ("U" in notes or "A" in notes)
-    if isinstance(notes, list):
-        for note in notes:
-            if isinstance(note, dict):
-                if note.get("note") in ("U", "A"):
-                    return True
-            elif note in ("U", "A"):
-                return True
-    return False
+        return [code for code in ("A", "U") if code in notes]
+    if not isinstance(notes, list):
+        return []
+    codes = [note.get("note") if isinstance(note, dict) else note for note in notes]
+    return [code for code in ("A", "U") if code in codes]
+
+
+def _json_entry_has_unindexed_note(jentry: Dict[str, Any]) -> bool:
+    return bool(_index_notes(jentry))
 
 
 def _parse_access_line(line: str) -> Optional[Dict[str, str]]:
@@ -982,6 +1013,10 @@ def _parse_access_line(line: str) -> Optional[Dict[str, str]]:
         rm = _ACCESS_RESULT_RE.search(rest)
         if rm:
             result.update(rm.groupdict())
+        else:
+            tag = _ACCESS_TAG_RE.search(rest)
+            if tag:
+                result["tag"] = tag.group(1)
         em = _ACCESS_ETIME_RE.search(rest)
         if em:
             result["etime"] = em.group("etime")
@@ -1052,23 +1087,36 @@ def _parse_access_log_entries(
     slow_max = 0.0
     slow_sum = 0.0
     unindexed_count = 0
+    timings = ResultTimings()
 
     is_json = _detect_json_log(log_path) if os.path.isfile(log_path or "") else _detect_json_log(family[-1])
     start_ts, end_ts, effective_window = _resolve_time_window(
         time_range, log_path, "access", anchor_to_dataset_end, include_archived
     )
+    start_ns, end_ns = 0, 999
+    if time_range and " to " in time_range:
+        left, right = time_range.strip().split(" to ", 1)
+        start_ns = _nanosecond_remainder(left)
+        if not _DATE_ONLY_RE.fullmatch(right.strip()):
+            end_ns = _nanosecond_remainder(right)
 
     # Format is decided per file so mixed-format rotations each get the
     # right parser instead of inheriting the current file's format.
-    for path in family:
+    for ordinal, path in enumerate(family, 1):
+        basename = os.path.basename(path)
+        conventional = re.fullmatch(r"access(?:\.[0-9]{8}-[0-9]{6}(?:\.gz)?)?", basename)
+        source = {"id": f"access-{ordinal}", "file": basename if conventional else None, "sha256": None}
+        digest = hashlib.sha256() if stats_only else None
+        file_counts: Dict[str, int] = {}
+        lines = _read_lines_single(path, file_counts, digest)
         file_is_json = _detect_json_log(path)
         if file_is_json:
-            records = (("json", e) for e in _read_json_lines_single(path, counters))
+            records = _json_records(lines, file_counts)
         else:
-            records = (("line", ln) for ln in _read_lines_single(path, counters))
+            records = ((n, n, line) for n, line in enumerate(lines, 1))
 
-        for kind, rec in records:
-            if kind == "json":
+        for first_line, last_line, rec in records:
+            if file_is_json:
                 jentry = rec
                 total_parsed += 1
                 # 389 DS JSON access logs use "operation" (e.g. SEARCH, RESULT)
@@ -1079,15 +1127,21 @@ def _parse_access_log_entries(
                 # Header/metadata records have neither an operation nor a
                 # result code — excluded from operation statistics.
                 if not action and err is None:
-                    _bump(counters, "header_records")
+                    if "tag" in jentry or "etime" in jentry:
+                        _bump(file_counts, "malformed_lines")
+                    else:
+                        _bump(counters, "header_records")
                     total_parsed -= 1
                     continue
-                ts = jentry.get("local_time", jentry.get("date", ""))
+                if not isinstance(action, str):
+                    _bump(file_counts, "malformed_lines")
+                    continue
+                if not action:
+                    _bump(file_counts, "malformed_lines")
+                ts = jentry.get("local_time") or jentry.get("gm_time") or jentry.get("date")
                 etime = jentry.get("etime")
-                pattern_target = json.dumps(jentry)
+                pattern_target = json.dumps(jentry) if pattern_re else ""
                 entry_obj = jentry
-                is_unindexed = _json_entry_has_unindexed_note(jentry)
-                slow_item = {**jentry, "etime": None}  # etime set below
             else:
                 line = rec
                 if not line.strip():
@@ -1095,16 +1149,15 @@ def _parse_access_log_entries(
                 total_parsed += 1
                 parsed = _parse_access_line(line)
                 if not parsed:
+                    if line.lstrip().startswith("[") or " RESULT " in line:
+                        _bump(file_counts, "malformed_lines")
                     continue
                 action = parsed.get("action", "")
                 err = parsed.get("err")
                 ts = parsed.get("timestamp", "")
                 etime = parsed.get("etime")
                 pattern_target = line
-                entry_obj = {**parsed, "raw": line.rstrip()}
-                notes = parsed.get("notes", "")
-                is_unindexed = bool(notes and ("U" in notes or "A" in notes))
-                slow_item = {**parsed, "raw": line.rstrip(), "etime": None}
+                entry_obj = parsed if stats_only else {**parsed, "raw": line.rstrip()}
 
             if op_upper and action.upper() != op_upper:
                 continue
@@ -1116,7 +1169,7 @@ def _parse_access_log_entries(
                         continue
                 except (ValueError, TypeError):
                     continue
-            in_range, ts_known = _timestamp_in_range_known(ts, start_ts, end_ts)
+            in_range, ts_known = _timestamp_in_range_known(ts, start_ts, end_ts, start_ns, end_ns)
             if (start_ts or end_ts) and not ts_known:
                 unknown_ts_count += 1
             if not in_range:
@@ -1124,6 +1177,10 @@ def _parse_access_log_entries(
             if pattern_re and not pattern_re.search(pattern_target):
                 continue
 
+            notes = _index_notes(entry_obj)
+            seconds = elapsed_seconds(etime) if etime is not None else None
+            if stats_only and action.upper() == "RESULT":
+                timings.observe(entry_obj.get("tag"), seconds, ts_known, notes, source, first_line, last_line)
             op_stats[action] = op_stats.get(action, 0) + 1
             if err is not None:
                 try:
@@ -1132,24 +1189,23 @@ def _parse_access_log_entries(
                         failed_ops[err_int] = failed_ops.get(err_int, 0) + 1
                 except (ValueError, TypeError):
                     pass
-            if etime is not None:
-                try:
-                    etime_f = float(etime)
-                    if etime_f > 1.0:
-                        slow_count += 1
-                        slow_sum += etime_f
-                        if etime_f > slow_max:
-                            slow_max = etime_f
-                        if not stats_only:
-                            slow_ops.push(etime_f, {**slow_item, "etime": etime_f})
-                except (ValueError, TypeError):
-                    pass
+            if seconds is not None and seconds > SLOW_SECONDS:
+                slow_count += 1
+                slow_sum += seconds
+                slow_max = max(slow_max, seconds)
+                if not stats_only:
+                    slow_ops.push(seconds, {**entry_obj, "etime": seconds})
 
-            if is_unindexed:
+            if notes:
                 unindexed_count += 1
 
             if not stats_only:
                 entries.append(entry_obj)
+
+        if digest is not None and not (file_counts.get("unreadable_files") or file_counts.get("decompression_truncated")):
+            source["sha256"] = digest.hexdigest()
+        for key, count in file_counts.items():
+            counters[key] = counters.get(key, 0) + count
 
     if stats_only:
         result: Dict[str, Any] = {
@@ -1163,6 +1219,7 @@ def _parse_access_log_entries(
                 "avg_etime": round(slow_sum / slow_count, 6) if slow_count else 0.0,
             },
             "unindexed_search_count": unindexed_count,
+            "result_timing": {**timings.report(), "malformed_records": counters["malformed_lines"]},
         }
         if is_json:
             result["malformed_lines"] = counters["malformed_lines"]
@@ -1582,6 +1639,61 @@ def _parse_audit_log_entries(
     return result
 
 
+def archive_slow_searches(manager, server_name: str, start: str, end: str) -> Dict[str, Any]:
+    """Read a single archive and answer for recorded completions in an absolute window."""
+    scope = {"type": "slow_search_report", "evidence_status": "unavailable"}
+    if server_name not in manager.get_server_names():
+        return {**scope, "error_code": CODE_UNKNOWN_SERVER, "error": "Unknown archive alias. Check the inventory."}
+    scope["server"] = server_name
+    config = manager.get_config(server_name)
+    if not config.is_archive:
+        return {**scope, "error_code": CODE_MODE_MISMATCH, "error": "Select an archive alias from the inventory."}
+    try:
+        bounds = [(datetime.fromisoformat(s.strip()), _nanosecond_remainder(s)) for s in (start, end)]
+        if any(dt.tzinfo is None for dt, _ in bounds) or bounds[0] > bounds[1]:
+            raise ValueError
+    except (OverflowError, ValueError):
+        return {**scope, "error_code": CODE_INVALID_INPUT,
+                "error": "Supply ordered ISO start and end timestamps, each with a UTC offset or Z."}
+    scope.update(start=start.strip(), end=end.strip())
+    try:
+        ds = manager.connect(server_name)
+    except (OSError, ValueError, tarfile.TarError, EOFError):
+        return {**scope, "error_code": CODE_INVALID_CONFIG,
+                "error": "Cannot open the selected archive instance. Check the archive path and instance_name."}
+    try:
+        instances = {config.instance_name, ds.serverid,
+                     _extract_instance_name(ds.ds_paths.log_dir or ""),
+                     _extract_instance_name(ds.ds_paths.config_dir or "")} - {None}
+        if len(instances) > 1:
+            return {**scope, "error_code": CODE_INVALID_CONFIG,
+                    "error": "The selected instance and configured evidence directories disagree."}
+        data = _parse_access_log_entries(ds, None, None, f"{start} to {end}", None,
+                                         include_archived=True, limit=0, stats_only=True)
+    finally:
+        ds.close()
+    if "error" in data:
+        return {**scope, "error_code": CODE_CONNECTION_FAILED,
+                "error": "No access log or rotation was found for the selected instance."}
+    timing = data["result_timing"]
+    results = timing["results"]
+    search = results["search"]
+    gaps = {key: data[key] for key in ("unreadable_files", "decompression_truncated") if data.get(key)}
+    for key, count in (("undated_results", timing["undated_results"]),
+                       ("malformed_records", timing["malformed_records"]),
+                       ("unknown_result_tags", results["unknown_tag"]["completed"]),
+                       ("untimed_searches", search["completed"] - search["timed"])):
+        if count:
+            gaps[key] = count
+    if not any(group["completed"] for group in results.values()):
+        gaps["no_in_window_results"] = 1
+    status = "partial" if gaps else "complete"
+    if gaps and not search["timed"]:
+        status = "unavailable"
+    return {**scope, "evidence_status": status, "gaps": gaps, "threshold_seconds": SLOW_SECONDS,
+            "finding": search_finding(search), "results": results, "sources": timing["sources"]}
+
+
 def register_log_tools(mcp: "DirSrvMCP") -> None:
     """Register log parsing and analysis tools with the MCP server."""
 
@@ -1803,6 +1915,17 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
     # Analyze tools — statistics only, safe in all privacy modes
     # ------------------------------------------------------------------
 
+    @mcp.tool(annotations=_RO, tags={"logs", "archive"})
+    def investigate_slow_searches(server_name: str, start: str, end: str) -> Dict[str, Any]:
+        """Count completed searches taking over one second in a 389 DS archive.
+
+        Use the inventory alias and two inclusive ISO timestamps with UTC offsets.
+        Scans current and rotated access logs in the selected instance. Returns the
+        finding, evidence gaps, and bounded references with decompressed line numbers
+        and SHA-256 hashes. Works in privacy mode.
+        """
+        return archive_slow_searches(mcp.connection_manager, server_name, start, end)
+
     @mcp.tool(annotations=_RO, tags={"logs", "live", "offline", "archive"})
     def analyze_access_log(
         server_name: Optional[str] = None,
@@ -1832,7 +1955,8 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
 
         Returns:
             Operation statistics, failed operations, slow operation summary,
-            and unindexed search count.
+            unindexed search count, and result_timing by LDAP response type.
+            Result timings describe completions matching the supplied filters.
         """
         if pattern and mcp.privacy_enabled:
             raise ToolError(

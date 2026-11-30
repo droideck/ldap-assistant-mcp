@@ -189,6 +189,7 @@ When privacy mode is enabled (default):
 **Playbooks** (symptom → tools → what they can't know → how to verify by hand):
 
 - [Summarize an SOS report before opening the case](docs/playbooks/archive-sos.md)
+- [Count slow searches in an archive from the command line](docs/playbooks/archive-sos.md#investigate-slow-searches-from-the-command-line)
 - [Installation troubleshooting](docs/playbooks/install-troubleshooting.md)
 
 ## Tools by group
@@ -203,7 +204,7 @@ When privacy mode is enabled (default):
 | Indexes | `list_indexes`, `analyze_index_configuration`, `find_unindexed_searches` | Access-log-driven unindexed search hunting |
 | Configuration | `get_server_configuration`, `compare_server_configurations`, `list_plugins`, `get_backend_configuration` | Live **and** offline (dse.ldif) paths |
 | Logs | `analyze_access_log` / `analyze_error_log` / `analyze_audit_log` (stats, privacy-safe), `parse_*_log` (full entries, requires sensitive-data mode) | Traditional and JSON log formats |
-| Archive / SOS | `analyze_archive`, `validate_configuration`, `compare_dse_configs` | Inventory, offline config lint, full dse.ldif diff |
+| Archive / SOS | `analyze_archive`, `investigate_slow_searches`, `validate_configuration`, `compare_dse_configs` | Inventory, slow-search counts with source references, offline config lint, full dse.ldif diff |
 | Users & Groups | list/search/inspect users, active/locked filters, groups | Count-only in privacy mode |
 | Advanced | `ldap_search`, `run_monitor`, `list_servers`, cn=config resources | Generic search (sensitive-data mode only) |
 
