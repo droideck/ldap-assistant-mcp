@@ -233,15 +233,9 @@ class TestArchiveSanitization:
         assert sanitized["server1"] == "archive1"
         assert sanitized["server2"] == "archive2"
 
-        # Config DNs (under cn=config) are preserved — they are server
-        # metadata, not user data, and redacting them makes the comparison
-        # output uninterpretable.
-        assert sanitized["only_in_server1"] == [
-            "cn=MemberOf Plugin,cn=plugins,cn=config",
-        ]
-        assert sanitized["only_in_server2"] == [
-            "cn=Retro Changelog,cn=plugins,cn=config",
-        ]
+        # Plugin RDNs are configurable and may identify a customer.
+        assert sanitized["only_in_server1"][0].startswith("[entry-")
+        assert sanitized["only_in_server2"][0].startswith("[entry-")
 
         diff = sanitized["differences"][0]
         assert diff["dn"] == "cn=config"

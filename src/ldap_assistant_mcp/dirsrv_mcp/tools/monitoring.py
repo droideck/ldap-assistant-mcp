@@ -11,6 +11,7 @@ from lib389.monitor import Monitor
 from mcp.types import ToolAnnotations
 
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_tool_error
+from ldap_assistant_mcp.lib.privacy import strip_credential_attributes
 
 if TYPE_CHECKING:
     from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
@@ -51,14 +52,29 @@ SAFE_MONITOR_KEYS = {
 }
 
 
+def monitor_attributes_for_output(attrs: Dict[str, Any], *, privacy_enabled: bool) -> Dict[str, Any]:
+    if privacy_enabled:
+        return {k: v for k, v in attrs.items() if k.lower() in SAFE_MONITOR_KEYS}
+    return strip_credential_attributes(attrs)
+
+
 def _sanitize_monitor_result(mcp: "DirSrvMCP", result: Dict[str, Any]) -> Dict[str, Any]:
-    """Sanitize monitor result for privacy mode."""
+    """Apply the monitor field policy to lib389 entries and flat attribute maps."""
+    sanitized = dict(result)
+    item = result.get("item")
+    if isinstance(item, dict):
+        attrs = item.get("attrs", item)
+        filtered = monitor_attributes_for_output(attrs, privacy_enabled=mcp.privacy_enabled)
+        if mcp.privacy_enabled:
+            sanitized["item"] = {**filtered, "_privacy_note": "Filtered to safe diagnostic keys only"}
+        elif "attrs" in item:
+            sanitized["item"] = {**item, "attrs": filtered}
+        else:
+            sanitized["item"] = filtered
     if not mcp.privacy_enabled:
-        return result
+        return sanitized
 
     sanitizer = mcp.sanitizer
-    sanitized = dict(result)
-
     # Server names are never sanitized (user-chosen config labels).
     if "error" in sanitized and isinstance(sanitized["error"], str):
         sanitized["error"] = sanitizer.sanitize_text(sanitized["error"])
@@ -70,15 +86,6 @@ def _sanitize_monitor_result(mcp: "DirSrvMCP", result: Dict[str, Any]) -> Dict[s
     # Sanitize suffix in parameters
     if "suffix" in sanitized:
         sanitized["suffix"] = sanitizer.sanitize_suffix(sanitized["suffix"])
-
-    # Filter monitor item to safe keys only
-    if "item" in sanitized and isinstance(sanitized["item"], dict):
-        filtered = {}
-        for k, v in sanitized["item"].items():
-            if k.lower() in SAFE_MONITOR_KEYS:
-                filtered[k] = v
-        filtered["_privacy_note"] = "Filtered to safe diagnostic keys only"
-        sanitized["item"] = filtered
 
     return sanitized
 

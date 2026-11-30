@@ -413,7 +413,7 @@ List configured plugins.
 list_plugins(enabled_only: bool = True, server_name: str = None)
 ```
 
-**Returns:** Plugin list with name, type, enabled status, and details.
+**Returns:** Plugin list with name, type, enabled status, and details. Privacy mode returns an entry alias and the on/off state and masks the other plugin fields.
 
 ---
 
@@ -815,11 +815,13 @@ MCP resources provide read-only access to configuration data.
 
 ### config://config-all
 
-Returns all `cn=config` attributes.
+Returns the visible attributes of the default live server's `cn=config` entry.
+
+`ldap://{server_name}/config` selects a named live server. Both forms omit credential fields. In privacy mode each present, nonempty attribute has a single placeholder value.
 
 ### config://config-attribute/{attribute}
 
-Returns a single `cn=config` attribute.
+Returns a single named `cn=config` attribute under the same policy. A credential request is refused. A missing attribute returns an empty list and a null scalar.
 
 ---
 
@@ -829,15 +831,14 @@ Returns a single `cn=config` attribute.
 
 When privacy mode is enabled (default):
 - Hostnames, DNs, and suffixes are anonymized
-- Sensitive configuration values are redacted
+- All values in configuration attribute maps and diffs are masked. The names of ordinary settings and the presence of configuration drift remain visible.
 - Tools like `get_user_details`, `ldap_search`, and `search_users_by_attribute` are disabled (the latter would otherwise act as an exact-count oracle for attribute values); the `pattern` parameter of the `analyze_*_log` tools is rejected for the same reason
 - List tools return counts only
-- Safe for use with cloud-hosted LLMs
 - Server names (the `name` field in `servers.json`) are **never** redacted — they are user-chosen labels that must remain stable across tool calls. Do not put hostnames, IPs, or other private information in server names.
 
 **Warning:** Avoid enabling with public LLMs when connected to production directories. Test/sample data is fine.
 
-Regardless of mode, credential material (`userPassword`, `nsslapd-rootpw`, `nsds5ReplicaCredentials`, certificate/key attributes) is never returned by any tool — password hashes have no diagnostic value.
+Both modes omit recognized credential attributes, including `userPassword`, `nsslapd-rootpw`, `nsds5ReplicaCredentials`, and `dnaRemoteBindCred`. Use named attributes for configuration reads. A numeric LDAP attribute identifier (OID) cannot be classified reliably across live and archived schemas and is withheld. Counts and differences exclude withheld fields. The audit log reader also filters LDAP changes and display attributes before returning LDIF or JSON records. Arbitrary application text can still contain sensitive information.
 
 ---
 

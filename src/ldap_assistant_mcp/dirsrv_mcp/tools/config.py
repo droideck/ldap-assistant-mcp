@@ -24,7 +24,12 @@ from mcp.types import ToolAnnotations
 from ldap_assistant_mcp.dirsrv_mcp.connection import is_offline_or_archive
 from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import find_child_dns, get_all_entry_attrs, get_dse_ldif_path
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_tool_error
+from ldap_assistant_mcp.dirsrv_mcp.tools.monitoring import monitor_attributes_for_output
 from ldap_assistant_mcp.dirsrv_mcp.tools.replication import _role_to_string
+from ldap_assistant_mcp.lib.privacy import (
+    REDACTED_CONFIG_VALUE,
+    config_attributes_for_output,
+)
 
 if TYPE_CHECKING:
     from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
@@ -53,25 +58,18 @@ def _sanitize_config_result(mcp: "DirSrvMCP", result: Dict[str, Any]) -> Dict[st
     if "error" in sanitized and isinstance(sanitized["error"], str):
         sanitized["error"] = sanitizer.sanitize_text(sanitized["error"])
 
-    if "config" in sanitized and isinstance(sanitized["config"], dict):
-        sanitized["config"] = {
-            attr: "[REDACTED]" for attr in sanitized["config"].keys()
-        }
-
-    if "differences" in sanitized and isinstance(sanitized["differences"], list):
-        sanitized["differences"] = [
-            {
-                "attribute": d.get("attribute"),
-                sanitized.get("server1", "server1"): "[REDACTED]",
-                sanitized.get("server2", "server2"): "[REDACTED]",
-            }
-            for d in sanitized["differences"]
-        ]
-
     if "plugins" in sanitized and isinstance(sanitized["plugins"], list):
+        # Plugin descriptions, paths and even version/vendor strings are supplied
+        # by the installed plugin. Keep a stable entry alias and the on/off state.
+        safe_plugins = []
         for plugin in sanitized["plugins"]:
-            if "path" in plugin:
-                plugin["path"] = "[path]"
+            safe = {key: REDACTED_CONFIG_VALUE for key in plugin}
+            safe["name"] = sanitizer.sanitize_dn(plugin.get("name"))
+            enabled = (plugin.get("enabled") or "").lower()
+            if enabled in ("on", "off"):
+                safe["enabled"] = enabled
+            safe_plugins.append(safe)
+        sanitized["plugins"] = safe_plugins
 
     if "backends" in sanitized and isinstance(sanitized["backends"], list):
         sanitized["backends"] = [
@@ -89,11 +87,8 @@ def _sanitize_backend(sanitizer, backend: Dict[str, Any]) -> Dict[str, Any]:
             result[key] = "[backend]"
         elif key == "suffix":
             result[key] = sanitizer.sanitize_suffix(value)
-        elif key == "config" and isinstance(value, dict):
-            # Redact all config values
-            result[key] = {attr: "[REDACTED]" for attr in value.keys()}
-        elif key == "statistics" and isinstance(value, dict):
-            # Keep statistics as they're numeric/diagnostic
+        elif key in ("config", "statistics"):
+            # Already projected when reading the backend.
             result[key] = value
         elif key == "replication" and isinstance(value, dict):
             # Keep replication status but sanitize role details
@@ -129,19 +124,34 @@ _find_child_dns = find_child_dns
 _get_all_entry_attrs = get_all_entry_attrs
 
 
-def _get_all_config_attrs(ds, is_offline_archive: bool) -> Dict[str, Any]:
-    """Get all cn=config attributes from live server or dse.ldif.
-
-    Returns dict of {attr_name: values} compatible with Config.get_all_attrs().
-    """
+def _read_config_attrs(
+    ds, is_offline_archive: bool, pattern: Optional[str], *, privacy_enabled: bool,
+) -> Dict[str, List[str]]:
+    """Read matching non-credential cn=config attributes from LDAP or dse.ldif."""
     if is_offline_archive:
         from lib389.dseldif import DSEldif
         dse_path = _get_dse_ldif_path(ds)
         dse = DSEldif(ds, path=dse_path)
-        return _get_all_entry_attrs(dse, "cn=config")
+        attrs = _get_all_entry_attrs(dse, "cn=config")
     else:
-        config_obj = Config(ds)
-        return config_obj.get_all_attrs()
+        attrs = Config(ds).get_all_attrs()
+    if pattern:
+        needle = pattern.lower()
+        attrs = {k: v for k, v in attrs.items() if needle in k.lower()}
+    return config_attributes_for_output(attrs, privacy_enabled=privacy_enabled)
+
+
+def _collapse_singletons(attrs: Dict[str, List[str]]) -> Dict[str, Any]:
+    """Keep singleton tool values scalar and multivalued attributes as lists."""
+    return {
+        name: values[0] if len(values) == 1 else values
+        for name, values in attrs.items()
+    }
+
+
+def _backend_config(attrs: Dict[str, Any], *, privacy_enabled: bool) -> Dict[str, Any]:
+    attrs = {k: v for k, v in attrs.items() if k.lower() not in ("dn", "objectclass")}
+    return _collapse_singletons(config_attributes_for_output(attrs, privacy_enabled=privacy_enabled))
 
 
 def _list_plugins_offline(ds, enabled_only: bool = True) -> List[Dict[str, Any]]:
@@ -234,15 +244,7 @@ def _get_backends_offline(
 
         # All backend config attributes from DSEldif
         be_attrs = _get_all_entry_attrs(dse, be_dn)
-        be_config: Dict[str, Any] = {}
-        for attr, values in be_attrs.items():
-            if attr.lower() in ['dn', 'objectclass']:
-                continue
-            if len(values) == 1:
-                be_config[attr] = values[0]
-            else:
-                be_config[attr] = values
-        backend_data["config"] = be_config
+        backend_data["config"] = _backend_config(be_attrs, privacy_enabled=mcp.privacy_enabled)
 
         # Index count from DSEldif
         try:
@@ -304,27 +306,8 @@ def register_config_tools(mcp: DirSrvMCP) -> None:
             offline_archive = is_offline_or_archive(mcp.connection_manager, target)
             ds = mcp.connection_manager.connect(target)
 
-            # Get all attributes from cn=config (live or offline/archive)
-            all_attrs = _get_all_config_attrs(ds, offline_archive)
-
-            # Filter by pattern if specified
-            config_data: Dict[str, Any] = {}
-            pattern_lower = pattern.lower() if pattern else None
-
-            for attr, values in all_attrs.items():
-                if pattern_lower and pattern_lower not in attr.lower():
-                    continue
-
-                # Convert bytes to strings, handle single vs multi-valued
-                if isinstance(values, list):
-                    if len(values) == 1:
-                        config_data[attr] = values[0].decode('utf-8') if isinstance(values[0], bytes) else str(values[0])
-                    else:
-                        config_data[attr] = [v.decode('utf-8') if isinstance(v, bytes) else str(v) for v in values]
-                elif isinstance(values, bytes):
-                    config_data[attr] = values.decode('utf-8')
-                else:
-                    config_data[attr] = str(values)
+            attrs = _read_config_attrs(ds, offline_archive, pattern, privacy_enabled=mcp.privacy_enabled)
+            config_data = _collapse_singletons(attrs)
 
             result = {
                 "type": "server_configuration",
@@ -398,33 +381,9 @@ def register_config_tools(mcp: DirSrvMCP) -> None:
             ds1 = mcp.connection_manager.connect(server1)
             ds2 = mcp.connection_manager.connect(server2)
 
-            # Get all attributes from both servers (live or offline/archive)
-            attrs1 = _get_all_config_attrs(ds1, offline_archive1)
-            attrs2 = _get_all_config_attrs(ds2, offline_archive2)
-
-            pattern_lower = pattern.lower() if pattern else None
-
-            def normalize_value(val):
-                """Normalize attribute value for comparison."""
-                if isinstance(val, list):
-                    return [v.decode('utf-8') if isinstance(v, bytes) else str(v) for v in val]
-                elif isinstance(val, bytes):
-                    return val.decode('utf-8')
-                return str(val)
-
-            # Build value dicts
-            values1: Dict[str, Any] = {}
-            values2: Dict[str, Any] = {}
-
-            for attr, val in attrs1.items():
-                if pattern_lower and pattern_lower not in attr.lower():
-                    continue
-                values1[attr] = normalize_value(val)
-
-            for attr, val in attrs2.items():
-                if pattern_lower and pattern_lower not in attr.lower():
-                    continue
-                values2[attr] = normalize_value(val)
+            # Compare readable attributes before masking values so drift remains visible.
+            values1 = _read_config_attrs(ds1, offline_archive1, pattern, privacy_enabled=False)
+            values2 = _read_config_attrs(ds2, offline_archive2, pattern, privacy_enabled=False)
 
             # Find differences
             differences: List[Dict[str, Any]] = []
@@ -442,8 +401,8 @@ def register_config_tools(mcp: DirSrvMCP) -> None:
                     if values1[attr] != values2[attr]:
                         differences.append({
                             "attribute": attr,
-                            server1: values1[attr],
-                            server2: values2[attr],
+                            server1: REDACTED_CONFIG_VALUE if mcp.privacy_enabled else values1[attr],
+                            server2: REDACTED_CONFIG_VALUE if mcp.privacy_enabled else values2[attr],
                         })
                     else:
                         matching_count += 1
@@ -623,20 +582,7 @@ def register_config_tools(mcp: DirSrvMCP) -> None:
                     # Get all backend config attributes
                     try:
                         all_attrs = be.get_all_attrs()
-                        be_config: Dict[str, Any] = {}
-                        for attr, values in all_attrs.items():
-                            if attr.lower() in ['dn', 'objectclass']:
-                                continue
-                            if isinstance(values, list) and len(values) == 1:
-                                val = values[0]
-                                be_config[attr] = val.decode('utf-8') if isinstance(val, bytes) else str(val)
-                            elif isinstance(values, list):
-                                be_config[attr] = [v.decode('utf-8') if isinstance(v, bytes) else str(v) for v in values]
-                            elif isinstance(values, bytes):
-                                be_config[attr] = values.decode('utf-8')
-                            else:
-                                be_config[attr] = str(values)
-                        backend_data["config"] = be_config
+                        backend_data["config"] = _backend_config(all_attrs, privacy_enabled=mcp.privacy_enabled)
                     except Exception as e:
                         mcp.logger.debug("Error getting backend config: %s", e)
 
@@ -644,7 +590,9 @@ def register_config_tools(mcp: DirSrvMCP) -> None:
                     try:
                         monitor = be.get_monitor()
                         status = monitor.get_status()
-                        backend_data["statistics"] = {k: v for k, v in status.items()}
+                        backend_data["statistics"] = monitor_attributes_for_output(
+                            status, privacy_enabled=mcp.privacy_enabled,
+                        )
                     except Exception as e:
                         mcp.logger.debug("Error getting monitor stats: %s", e)
 

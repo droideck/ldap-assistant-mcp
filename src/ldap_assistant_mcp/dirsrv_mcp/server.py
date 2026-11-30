@@ -43,8 +43,9 @@ from ldap_assistant_mcp.core import (
 )
 from ldap_assistant_mcp.lib.privacy import (
     PrivacySanitizer,
+    config_attributes_for_output,
+    config_values_for_output,
     is_secret_attribute,
-    strip_credential_attributes,
 )
 
 __all__ = ["DirSrvMCP"]
@@ -622,25 +623,15 @@ class DirSrvMCP(LDAPAssistantMCP):
 
             with self._connection(target) as (_, ds):
                 try:
-                    config_entry = Config(ds)
-                    raw_json = config_entry.get_all_attrs_json()
-
-                    # Credential values (nsslapd-rootpw, ...) are never
-                    # diagnostically useful — strip them unconditionally,
-                    # in BOTH privacy and sensitive-data modes.
-                    data = _json.loads(raw_json)
-                    if isinstance(data, dict):
-                        if isinstance(data.get("attrs"), dict):
-                            data["attrs"] = strip_credential_attributes(data["attrs"])
-                        else:
-                            data = strip_credential_attributes(data)
-
-                    if not self.privacy_enabled:
-                        return _json.dumps(data, indent=2)
-
-                    # Sanitize in privacy mode
-                    sanitized = self._sanitizer.sanitize_dict(data)
-                    return _json.dumps(sanitized, indent=2)
+                    attrs = config_attributes_for_output(
+                        Config(ds).get_all_attrs(), privacy_enabled=self.privacy_enabled,
+                    )
+                    # Preserve lib389's JSON entry shape and lowercase attribute keys.
+                    return _json.dumps({
+                        "type": "entry",
+                        "dn": self._sanitizer.sanitize_dn("cn=config") if self.privacy_enabled else "cn=config",
+                        "attrs": {name.lower(): values for name, values in attrs.items()},
+                    }, indent=2)
                 except Exception as exc:
                     self.logger.error("Error getting cn=config attributes: %s", exc)
                     raise ResourceError(
@@ -651,8 +642,7 @@ class DirSrvMCP(LDAPAssistantMCP):
         def get_cn_config_all_attributes() -> str:
             """Return all attributes for cn=config as JSON (default server).
 
-            Note: In privacy mode (default), sensitive values like hostnames,
-            paths, and suffixes are redacted.
+            Credential fields are omitted. Privacy mode also masks all other values.
             """
             target = _require_live_default_server("config://config-all")
             return _cn_config_json(target)
@@ -664,7 +654,7 @@ class DirSrvMCP(LDAPAssistantMCP):
             Server-addressable variant of ``config://config-all`` for
             multi-server configurations: pass any configured server name
             (see the ``list_servers`` tool).  Requires a live server; in
-            privacy mode sensitive values are redacted.
+            privacy mode all attribute values are masked. Credential fields are omitted.
             """
             if server_name not in self.server_configs:
                 available = ", ".join(sorted(self.server_configs)) or "none"
@@ -684,53 +674,28 @@ class DirSrvMCP(LDAPAssistantMCP):
         def get_cn_config_attribute(attribute: str) -> Dict[str, Any]:
             """Return a specific attribute from cn=config.
 
-            Note: In privacy mode (default), sensitive values like hostnames,
-            paths, and suffixes are redacted.
+            Credential fields are refused. Privacy mode masks all other values.
             """
             attr_name = attribute.strip()
             if is_secret_attribute(attr_name):
                 # Credential attributes are never returned, in both privacy
                 # and sensitive-data modes.
                 raise ResourceError(
-                    f"Attribute '{attr_name}' is a credential attribute and "
-                    "is never returned."
+                    "Configuration reads require a named, non-credential attribute."
                 )
             target = _require_live_default_server("config://config-attribute")
             with self._connection(target) as (_, ds):
                 try:
                     config_entry = Config(ds)
-                    values_list = []
-                    single_value = None
-
-                    try:
-                        values_list = config_entry.get_attr_vals_utf8(attr_name)
-                    except Exception:
-                        values_list = []
-
-                    try:
-                        single_value = config_entry.get_attr_val_utf8(attr_name)
-                    except Exception:
-                        single_value = None
-
-                    result = {
+                    values = config_values_for_output(
+                        config_entry.get_attr_vals(attr_name), privacy_enabled=self.privacy_enabled,
+                    )
+                    return {
                         "type": "cn_config_attribute",
                         "attribute": attr_name,
-                        "values": values_list if isinstance(values_list, list) else [],
-                        "value": single_value,
+                        "values": values,
+                        "value": values[0] if values else None,
                     }
-
-                    if self.privacy_enabled:
-                        # Sanitize the attribute values based on attribute name
-                        result["values"] = [
-                            self._sanitizer.sanitize_attribute_value(attr_name, v)
-                            for v in result["values"]
-                        ]
-                        if result["value"] is not None:
-                            result["value"] = self._sanitizer.sanitize_attribute_value(
-                                attr_name, result["value"]
-                            )
-
-                    return result
                 except Exception as exc:
                     self.logger.error("Error getting cn=config attribute '%s': %s", attribute, exc)
                     raise ResourceError(

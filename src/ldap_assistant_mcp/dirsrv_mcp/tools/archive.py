@@ -27,7 +27,7 @@ from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import (
     is_under_dn,
     normalize_dn,
 )
-from ldap_assistant_mcp.lib.privacy import is_secret_attribute
+from ldap_assistant_mcp.lib.privacy import config_values_for_output, is_secret_attribute
 from ldap_assistant_mcp.lib.result_formatter import Severity, format_finding
 
 if TYPE_CHECKING:
@@ -151,20 +151,12 @@ def _sanitize_analysis(sanitizer, sanitized: Dict[str, Any]) -> None:
         sanitized["sos_healthcheck"] = safe_hc
 
 
-def _is_config_dn(dn: str) -> bool:
-    """Return True if *dn* lives under cn=config (server metadata, not user data)."""
-    return dn.lower().endswith(",cn=config") or dn.lower() == "cn=config"
-
-
 def _sanitize_mapping_tree_dn(sanitizer, dn: str) -> str:
     """Sanitize the suffix-bearing RDN of a mapping-tree DN.
 
     Mapping-tree entries embed user suffixes in their DN, e.g.
-    ``cn="dc=acme,dc=com",cn=mapping tree,cn=config``.  These end in
-    ``,cn=config`` so :func:`_is_config_dn` would otherwise keep them in
-    clear text.  Replace the suffix-bearing RDN value while preserving the
-    ``cn=mapping tree,cn=config`` tail (and any leaf RDNs such as
-    ``cn=replica``) so the entry stays identifiable.
+    ``cn="dc=acme,dc=com",cn=mapping tree,cn=config``. Preserve the fixed
+    mapping-tree and replica structure and anonymize operator-chosen RDNs.
     """
     try:
         import ldap.dn as _ldn
@@ -178,6 +170,8 @@ def _sanitize_mapping_tree_dn(sanitizer, dn: str) -> str:
         for i, rdn in enumerate(parsed):
             if i == suffix_idx:
                 rdn = [(attr, sanitizer.sanitize_suffix(val), 1) for attr, val, _ in rdn]
+            elif i < suffix_idx and not dn_equals(_ldn.dn2str([rdn]), "cn=replica"):
+                rdn = [(attr, sanitizer.sanitize_dn(val), 1) for attr, val, _ in rdn]
             new_parsed.append(rdn)
         return _ldn.dn2str(new_parsed)
     except Exception:
@@ -185,16 +179,10 @@ def _sanitize_mapping_tree_dn(sanitizer, dn: str) -> str:
 
 
 def _sanitize_config_entry_dn(sanitizer, dn: str) -> str:
-    """Sanitize a single DN from a dse.ldif comparison.
-
-    - Mapping-tree DNs carry user suffixes in an RDN value — sanitize
-      just that RDN, keeping the ``cn=mapping tree,cn=config`` tail.
-    - Other cn=config DNs are server metadata and stay in clear text.
-    - Anything else is fully anonymized.
-    """
+    """Keep fixed configuration roots and anonymize operator-chosen entry names."""
     if is_under_dn(dn, "cn=mapping tree,cn=config"):
         return _sanitize_mapping_tree_dn(sanitizer, dn)
-    if _is_config_dn(dn):
+    if normalize_dn(dn) in ("cn=config", "cn=plugins,cn=config", "cn=mapping tree,cn=config"):
         return dn
     return sanitizer.sanitize_dn(dn)
 
@@ -202,13 +190,8 @@ def _sanitize_config_entry_dn(sanitizer, dn: str) -> str:
 def _sanitize_dse_comparison(sanitizer, sanitized: Dict[str, Any]) -> None:
     """Sanitize dse_comparison results in place.
 
-    Config entry DNs (everything under cn=config) are kept in clear text
-    because they are server metadata — plugin names, backend names, index
-    names, etc. — not user data.  Mapping-tree DNs are the exception: their
-    RDN values embed user suffixes, so those values are sanitized.
-
-    Attribute *values* that could contain sensitive data (suffixes, bind DNs,
-    hostnames, paths) are still sanitized.
+    Entry DNs can embed customer-chosen names for plugins, backends or
+    replication agreements. Mask them along with the differing values.
     """
     for list_key in ("only_in_server1", "only_in_server2"):
         if list_key in sanitized and isinstance(sanitized[list_key], list):
@@ -227,8 +210,8 @@ def _sanitize_dse_comparison(sanitizer, sanitized: Dict[str, Any]) -> None:
                 sd["different_values"] = [
                     {
                         "attribute": dv.get("attribute"),
-                        "server1": [sanitizer.sanitize_attribute_value(dv.get("attribute", ""), v) for v in dv.get("server1", [])],
-                        "server2": [sanitizer.sanitize_attribute_value(dv.get("attribute", ""), v) for v in dv.get("server2", [])],
+                        "server1": config_values_for_output(dv["server1"], privacy_enabled=True),
+                        "server2": config_values_for_output(dv["server2"], privacy_enabled=True),
                     }
                     for dv in sd["different_values"]
                 ]
@@ -669,8 +652,8 @@ def _compare_ldif_entries(
         entry2 = entries2[key]
 
         # Map lowercased attr name -> original spelling per side
-        attrs1 = {a.lower(): a for a in entry1.getAttrs()}
-        attrs2 = {a.lower(): a for a in entry2.getAttrs()}
+        attrs1 = {a.lower(): a for a in entry1.getAttrs() if not is_secret_attribute(a)}
+        attrs2 = {a.lower(): a for a in entry2.getAttrs() if not is_secret_attribute(a)}
 
         attrs_only_in_1 = sorted(attrs1[a] for a in attrs1.keys() - attrs2.keys())
         attrs_only_in_2 = sorted(attrs2[a] for a in attrs2.keys() - attrs1.keys())
@@ -680,16 +663,6 @@ def _compare_ldif_entries(
             vals1 = _entry_values(entry1, attrs1[attr_lower])
             vals2 = _entry_values(entry2, attrs2[attr_lower])
             if vals1 != vals2:
-                # Credential hashes (nsslapd-rootpw, nsds5ReplicaCredentials,
-                # ...) always differ between servers, so they would always be
-                # emitted here.  Redact the values regardless of privacy mode —
-                # the diff still notes the difference, just without the hash.
-                # Fail-closed family matching (is_secret_attribute) so
-                # ;options spellings and unlisted credential-like names are
-                # covered too, matching every other secret-attribute check site.
-                if is_secret_attribute(attr_lower):
-                    vals1 = ["<redacted>"]
-                    vals2 = ["<redacted>"]
                 different_values.append({
                     "attribute": attrs1[attr_lower],
                     "server1": vals1,

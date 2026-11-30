@@ -15,6 +15,8 @@ from typing import Dict, List
 import ldap.dn
 from lib389.dseldif import DSEldif
 
+from ldap_assistant_mcp.lib.privacy import is_secret_attribute
+
 
 def _decode_base64_value(b64_text: str) -> str:
     """Decode a base64 LDIF value (``attr:: ...``) to text.
@@ -206,7 +208,7 @@ def find_child_dns(dse, parent_dn: str) -> List[str]:
 
 
 def get_all_entry_attrs(dse, entry_dn: str) -> Dict[str, List[str]]:
-    """Get all attributes of an entry from ``DSEldif._contents``.
+    """Get non-credential attributes of an entry from ``DSEldif._contents``.
 
     Returns ``{attr_name: [values]}`` where values are strings.
     Uses :func:`normalize_dn` for matching so that case differences in the
@@ -233,6 +235,8 @@ def get_all_entry_attrs(dse, entry_dn: str) -> Dict[str, List[str]]:
         if colon_idx <= 0:
             continue
         attr_name = line[:colon_idx]
+        if is_secret_attribute(attr_name):
+            continue
         value = _parse_ldif_value(line)
         attrs.setdefault(attr_name, []).append(value)
     return attrs

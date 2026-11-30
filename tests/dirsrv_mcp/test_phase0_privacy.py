@@ -396,15 +396,14 @@ class TestCompareDseCredentialRedaction:
         assert "roothash" not in serialized
         assert "replcredhash" not in serialized
 
-        # The differences are still noted, with placeholder values
+        # Omitted fields do not reveal whether two credentials differ.
         diff_attrs = {
             dv["attribute"].lower(): dv
             for d in result["differences"]
             for dv in d["different_values"]
         }
-        assert diff_attrs["nsslapd-rootpw"]["server1"] == ["<redacted>"]
-        assert diff_attrs["nsslapd-rootpw"]["server2"] == ["<redacted>"]
-        assert diff_attrs["nsds5replicacredentials"]["server1"] == ["<redacted>"]
+        assert "nsslapd-rootpw" not in diff_attrs
+        assert "nsds5replicacredentials" not in diff_attrs
 
         # Non-credential attributes keep their raw values
         assert diff_attrs["nsslapd-port"]["server1"] == ["389"]
@@ -509,9 +508,7 @@ class TestMappingTreeDnSanitization:
         assert "acme" not in diff_dn
         assert "[suffix-" in diff_dn
 
-        # Plain config DNs are still kept clear (server metadata)
-        assert sanitized["only_in_server1"][1] == \
-            "cn=MemberOf Plugin,cn=plugins,cn=config"
+        assert sanitized["only_in_server1"][1].startswith("[entry-")
 
     def test_suffix_token_consistent_with_sanitize_suffix(self):
         """Mapping-tree RDN uses the same token as sanitize_suffix."""

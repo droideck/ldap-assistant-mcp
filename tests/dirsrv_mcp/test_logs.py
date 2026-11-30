@@ -11,6 +11,7 @@ Tests use tmp_path with inline fixture data — no external files needed.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from unittest.mock import patch
 
@@ -686,6 +687,35 @@ class TestParseErrorLog:
 # Audit log tool tests
 
 class TestParseAuditLog:
+    @pytest.mark.parametrize("fmt", ["ldif", "json"])
+    async def test_client_receives_only_noncredential_changes(self, archive_mcp, archive_dir, fmt):
+        path = next(archive_dir.rglob("audit"))
+        ldif = ("description: ordinary audit value\nuserPassword;binary:: Y3JlZA==\n"
+                "#customSecret: credential-marker-comment\n")
+        if fmt == "ldif":
+            path.write_text("time: 20240101100001\ndn: cn=config\nchangetype: modify\n"
+                            "replace: nsDS5ReplicaCredentials\nnsDS5ReplicaCredentials: a-folded-\n"
+                            " credential-marker\n-\nreplace: description\n" + ldif + "-\n")
+        else:
+            path.write_text("\n".join(json.dumps(record) for record in [
+                {"gm_time": "2024-01-01T10:00:01Z", "modify": [
+                    {"op": "replace", "attr": "userPassword;binary", "values_encoded": ["Y3JlZA=="]},
+                    {"op": "add", "attr": "description", "values": ["ordinary audit value"]},
+                ], "id_list": [{"customSecret": "credential-marker-json"}, {"uid": "ordinary-id"}]},
+                {"gm_time": "2024-01-01T10:00:02Z", "add": ldif},
+            ]) + "\n")
+        async with Client(archive_mcp) as client:
+            result = await client.call_tool("parse_audit_log", {})
+        data = json.loads(result.content[0].text)
+        assert data == result.structured_content
+        assert data["matched_count"] == (1 if fmt == "ldif" else 2)
+        for change in data["changes"]:
+            text = json.dumps(change)
+            assert "ordinary audit value" in text
+            for marker in ("userPassword", "customSecret", "nsDS5ReplicaCredentials",
+                           "Y3JlZA==", "credential-marker"):
+                assert marker not in text
+
 
     def test_traditional_format(self, archive_mcp):
         async def run():

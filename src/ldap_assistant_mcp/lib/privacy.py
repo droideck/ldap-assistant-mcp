@@ -72,7 +72,7 @@ ALWAYS_REDACT_ATTRIBUTES: Set[str] = {
     "nsslapd-rootpw", "nsds5replicacredentials",
     # 389 DS replication / chaining / encryption secrets
     "nsds5replicabootstrapcredentials", "nsmultiplexorcredentials",
-    "nssymmetrickey",
+    "nssymmetrickey", "dnaremotebindcred",
     # Password history (stores previous password hashes on user entries)
     "passwordhistory", "pwdhistory",
     # Cleartext password pseudo-attribute (changelog/audit contexts)
@@ -170,7 +170,7 @@ def is_secret_attribute(attr: Any) -> bool:
     Fail-closed matching on the normalized name (options stripped,
     lowercased):
 
-    1. Empty/unparseable names are treated as secret.
+    1. Empty/unparseable names and unresolved numeric attribute OIDs are withheld.
     2. Exact membership in :data:`ALWAYS_REDACT_ATTRIBUTES`.
     3. Vetted password-policy/state names are explicitly NOT secret.
     4. Any other name containing a credential family substring
@@ -181,7 +181,9 @@ def is_secret_attribute(attr: Any) -> bool:
     hide attribute names themselves from schema/name listings.
     """
     normalized = normalize_attribute_name(attr)
-    if not normalized:
+    # A numeric attribute description is a schema OID. Without a schema
+    # (especially in an archive), we cannot rule out a credential alias.
+    if not normalized or re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", normalized):
         return True
     if normalized in ALWAYS_REDACT_ATTRIBUTES:
         return True
@@ -776,6 +778,26 @@ def strip_credential_attributes(attrs: Dict[str, Any]) -> Dict[str, Any]:
         key: value
         for key, value in attrs.items()
         if not is_secret_attribute(key)
+    }
+
+
+REDACTED_CONFIG_VALUE = "[REDACTED]"
+
+
+def config_values_for_output(values: Any, *, privacy_enabled: bool) -> List[str]:
+    """Return LDAP configuration values as strings, or a single presence marker."""
+    if not isinstance(values, (list, tuple)):
+        values = [values]
+    if privacy_enabled:
+        return [REDACTED_CONFIG_VALUE] if values else []
+    return [v.decode("utf-8") if isinstance(v, bytes) else str(v) for v in values]
+
+
+def config_attributes_for_output(attrs: Dict[str, Any], *, privacy_enabled: bool) -> Dict[str, List[str]]:
+    """Drop credential fields before inspecting values, even in exposed mode."""
+    return {
+        name: config_values_for_output(values, privacy_enabled=privacy_enabled)
+        for name, values in strip_credential_attributes(attrs).items()
     }
 
 

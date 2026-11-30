@@ -468,14 +468,11 @@ class TestConfusableAttributeNames:
 
 # ── cn=config resources (review fix: unconditional stripping) ────────
 
-_CONFIG_ATTRS_JSON = json.dumps({
-    "dn": "cn=config",
-    "attrs": {
-        "cn": ["config"],
-        "nsslapd-port": ["389"],
-        "nsslapd-rootpw": ["{PBKDF2-SHA512}10000$ROOTPW-CANARY-999"],
-    },
-})
+_CONFIG_ATTRS = {
+    "cn": [b"config"],
+    "nsslapd-port": [b"389"],
+    "nsslapd-rootpw": [b"{PBKDF2-SHA512}10000$ROOTPW-CANARY-999"],
+}
 
 
 class TestConfigResourceCredentialDenial:
@@ -487,7 +484,7 @@ class TestConfigResourceCredentialDenial:
         ds = MagicMock()
         _install_fake_connection(server, ds)
         mock_config = MagicMock()
-        mock_config.get_all_attrs_json.return_value = _CONFIG_ATTRS_JSON
+        mock_config.get_all_attrs.return_value = _CONFIG_ATTRS
         with patch(
             "ldap_assistant_mcp.dirsrv_mcp.server.Config",
             return_value=mock_config,

@@ -45,7 +45,7 @@ from ldap_assistant_mcp.lib.envelope import (
     CODE_CONNECTION_FAILED, CODE_INVALID_CONFIG, CODE_INVALID_INPUT, CODE_MODE_MISMATCH,
     CODE_UNKNOWN_SERVER,
 )
-from ldap_assistant_mcp.lib.privacy import create_privacy_error
+from ldap_assistant_mcp.lib.privacy import create_privacy_error, is_secret_attribute, strip_credential_attributes
 
 if TYPE_CHECKING:
     from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
@@ -1449,6 +1449,60 @@ def _unfold_ldif_lines(lines):
         yield pending
 
 
+def _audit_ldif_for_output(logical_lines):
+    """Filter unfolded LDIF fields, including 389 DS display-attribute comments."""
+    omit_change = False
+    for line in logical_lines:
+        if line == "-":
+            if not omit_change:
+                yield line
+            omit_change = False
+            continue
+        key, colon, value = line.lstrip("# ").partition(":")
+        if key.lower() in ("add", "delete", "replace", "increment"):
+            omit_change = is_secret_attribute(value.strip())
+        if not omit_change and (not line or (colon and not is_secret_attribute(key))):
+            yield line
+
+
+def _audit_json_for_output(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Project the LDAP change payloads in a 389 DS JSON audit event."""
+    metadata = ("gm_time", "local_time", "date", "dn", "target_dn", "bind_dn",
+                "modifiersname", "changetype", "op_type", "client_ip", "server_ip",
+                "conn_id", "op_id", "result")
+    result = {k: record[k] for k in metadata if isinstance(record.get(k), (str, int))}
+    if isinstance(record.get("id_list"), list):
+        result["id_list"] = []
+        for item in record["id_list"]:
+            if isinstance(item, dict):
+                attrs = {k: v for k, v in strip_credential_attributes(item).items() if isinstance(v, str)}
+                if attrs:
+                    result["id_list"].append(attrs)
+    if isinstance(record.get("modify"), list):
+        result["modify"] = []
+        for mod in record["modify"]:
+            if not isinstance(mod, dict) or not isinstance(mod.get("attr"), str):
+                continue
+            if is_secret_attribute(mod["attr"]):
+                continue
+            change = {"attr": mod["attr"]}
+            if mod.get("op") in ("add", "delete", "replace", "increment"):
+                change["op"] = mod["op"]
+            for key in ("values", "values_encoded"):
+                if isinstance(mod.get(key), list):
+                    change[key] = [v for v in mod[key] if isinstance(v, str)]
+            result["modify"].append(change)
+    if isinstance(record.get("add"), str):
+        # 389 DS embeds the added entry as LDIF text, even in its JSON log.
+        lines = _unfold_ldif_lines(record["add"].splitlines())
+        result["add"] = "\n".join(_audit_ldif_for_output(lines))
+    for op, keys in (("delete", ("dn",)), ("modrdn", ("newrdn", "deleteoldrdn", "newsuperior"))):
+        details = record.get(op)
+        if isinstance(details, dict):
+            result[op] = {k: details[k] for k in keys if isinstance(details.get(k), (str, bool))}
+    return result
+
+
 def _iter_audit_records(lines, collect_raw: bool = True):
     """Stream change records from a traditional LDIF-style audit log.
 
@@ -1465,7 +1519,7 @@ def _iter_audit_records(lines, collect_raw: bool = True):
         if time_m:
             if current is not None:
                 if collect_raw:
-                    current["raw"] = "\n".join(current_lines)
+                    current["raw"] = "\n".join(_audit_ldif_for_output(current_lines))
                 yield current
             current = {"time": time_m.group(1)}
             current_lines = [line] if collect_raw else []
@@ -1500,7 +1554,7 @@ def _iter_audit_records(lines, collect_raw: bool = True):
 
     if current is not None:
         if collect_raw:
-            current["raw"] = "\n".join(current_lines)
+            current["raw"] = "\n".join(_audit_ldif_for_output(current_lines))
         yield current
 
 
@@ -1604,7 +1658,7 @@ def _parse_audit_log_entries(
             actor_counts[entry_bind] = actor_counts.get(entry_bind, 0) + 1
 
             if not stats_only:
-                changes.append(rec)
+                changes.append(_audit_json_for_output(rec) if kind == "json" else rec)
 
     if stats_only:
         result: Dict[str, Any] = {

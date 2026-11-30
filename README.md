@@ -148,7 +148,9 @@ After editing the client config or `servers.json`, restart your MCP client, then
 
 By default, **privacy mode is enabled** — sensitive data (DNs, hostnames, IPs, user details) is redacted from tool outputs. Tools that expose individual entries (`get_user_details`, `ldap_search`) are disabled; list tools return counts only. Diagnostic metrics (counts, ratios, percentages) remain visible.
 
-To enable full data access in **trusted environments only**:
+Configuration tools and resources omit recognized credential fields in every mode, including stored password hashes and replication bind credentials. Comparisons exclude those fields from differences and counts. In default privacy mode, the client can see which ordinary settings exist or differ, but their values are masked. In exposed mode, ordinary values such as the directory service account and multi-valued descriptions become visible.
+
+To enable exposed mode in **trusted environments only**:
 
 ```json
 {
