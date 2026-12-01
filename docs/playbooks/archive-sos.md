@@ -84,6 +84,50 @@ groups. The CLI exits 0 for a complete reading of the supplied evidence and
 2 for a partial or unavailable finding. Check the reported gaps before using
 a count. The archive can only account for the log files it contains.
 
+## Investigate slow searches with Goose
+
+Install this build of LDAP Assistant. Its wheel includes a Goose recipe and the
+`serve-archive` stdio command, which any MCP client can launch. The command
+registers only `investigate_slow_searches` and has no prompts or resources.
+The normal server and the standalone `slow-searches` CLI remain available.
+
+In a neutral working directory, save the single archive entry from **Setup** as
+`ldap-archive-case.json`. Use `archive_path` and, for a multi-instance
+archive, `instance_name`. The profile rejects live, offline or multiple targets,
+separate config/log path overrides, and enabled debug, metrics or sensitive-data
+exposure. It always presents the selected target to the model as `archive`.
+
+Use the Python environment where LDAP Assistant is installed to locate its recipe.
+Run the **installed** recipe in place so Goose finds the matching executable.
+Select the intended inference provider and model in your Goose configuration.
+
+```sh
+recipe="$(python -c 'import sysconfig; print(sysconfig.get_path("data"))')/share/ldap-assistant-mcp/recipes/goose-archive-slow-searches.yaml"
+GOOSE_MODE=approve goose run --recipe "$recipe" \
+  --params start=2026-11-29T18:00:00Z --params end=2026-11-29T18:10:00Z
+```
+
+The provider sees the incident window, Goose's prompt and workspace context, and
+the tool schema. On the next turn it receives the finding, the neutral alias,
+coverage and gaps, counts and timings by operation type, index-note codes,
+and evidence references with rotation names, line numbers and file hashes.
+Keep the archive and inventory outside the prompt. Goose can also retain the
+result in its local session and provider request logs, including with
+`--no-session` on Fedora Goose 1.45.0.
+
+LDAP Assistant enforces the extension's tool list. Other Goose versions or
+providers can add capabilities of their own. For example, Goose 1.61.1
+registers its host-side `load_skill` separately. To check the model-visible list and
+payload on a particular installed Goose version, run the following from the
+LDAP Assistant source tree, with its matching wheel and Goose on your path.
+This uses a fresh Goose profile, a loopback Responses endpoint and both bundled
+synthetic SOS fixtures. It saves the complete JSON request bodies and decoded tool
+results in a new directory and checks that exactly one tool reached the endpoint.
+
+```sh
+python tests/goose_archive_wire.py --output ./synthetic-wire-results
+```
+
 ## Step 1 — Inventory: `analyze_archive`
 
 > *"Analyze the customer-sos archive — what are we looking at?"*

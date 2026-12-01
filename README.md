@@ -192,6 +192,7 @@ When privacy mode is enabled (default):
 
 - [Summarize an SOS report before opening the case](docs/playbooks/archive-sos.md)
 - [Count slow searches in an archive from the command line](docs/playbooks/archive-sos.md#investigate-slow-searches-from-the-command-line)
+- [Run the one-tool archive profile with Goose](docs/playbooks/archive-sos.md#investigate-slow-searches-with-goose)
 - [Installation troubleshooting](docs/playbooks/install-troubleshooting.md)
 
 ## Tools by group

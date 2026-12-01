@@ -1748,6 +1748,19 @@ def archive_slow_searches(manager, server_name: str, start: str, end: str) -> Di
             "finding": search_finding(search), "results": results, "sources": timing["sources"]}
 
 
+def register_slow_search_tool(mcp: "DirSrvMCP") -> None:
+    @mcp.tool(annotations=_RO, tags={"logs", "archive"})
+    def investigate_slow_searches(server_name: str, start: str, end: str) -> Dict[str, Any]:
+        """Count completed searches taking over one second in a 389 DS archive.
+
+        Use the inventory alias and two inclusive ISO timestamps with UTC offsets.
+        Scans current and rotated access logs in the selected instance. Returns the
+        finding, evidence gaps, and bounded references with decompressed line numbers
+        and SHA-256 hashes. Works in privacy mode.
+        """
+        return archive_slow_searches(mcp.connection_manager, server_name, start, end)
+
+
 def register_log_tools(mcp: "DirSrvMCP") -> None:
     """Register log parsing and analysis tools with the MCP server."""
 
@@ -1969,16 +1982,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
     # Analyze tools — statistics only, safe in all privacy modes
     # ------------------------------------------------------------------
 
-    @mcp.tool(annotations=_RO, tags={"logs", "archive"})
-    def investigate_slow_searches(server_name: str, start: str, end: str) -> Dict[str, Any]:
-        """Count completed searches taking over one second in a 389 DS archive.
-
-        Use the inventory alias and two inclusive ISO timestamps with UTC offsets.
-        Scans current and rotated access logs in the selected instance. Returns the
-        finding, evidence gaps, and bounded references with decompressed line numbers
-        and SHA-256 hashes. Works in privacy mode.
-        """
-        return archive_slow_searches(mcp.connection_manager, server_name, start, end)
+    register_slow_search_tool(mcp)
 
     @mcp.tool(annotations=_RO, tags={"logs", "live", "offline", "archive"})
     def analyze_access_log(

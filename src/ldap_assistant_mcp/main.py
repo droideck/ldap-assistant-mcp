@@ -460,6 +460,9 @@ def _run_cli(args: List[str]) -> int:
 
     sub = parser.add_subparsers(dest="command")
 
+    archive_p = sub.add_parser("serve-archive", help="Serve only investigate_slow_searches over stdio for one archive")
+    archive_p.add_argument("--config", metavar="PATH", default=argparse.SUPPRESS)
+
     slow_p = sub.add_parser("slow-searches", help="Investigate completed searches in a 389 DS archive")
     slow_p.add_argument("--config", metavar="PATH", default=argparse.SUPPRESS)
     slow_p.add_argument("--server", required=True, help="Archive alias in the inventory")
@@ -507,6 +510,15 @@ def _run_cli(args: List[str]) -> int:
     )
 
     ns = parser.parse_args(args)
+
+    if ns.command == "serve-archive":
+        try:
+            server = DirSrvMCP(config_path=ns.config, archive_only=True)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"Archive profile startup failed: {exc}", file=sys.stderr)
+            return 1
+        server.run(transport="stdio")
+        return 0
 
     if ns.command == "slow-searches":
         return _cmd_slow_searches(ns)

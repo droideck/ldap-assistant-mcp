@@ -1,0 +1,28 @@
+version: 1.0.0
+title: Investigate slow searches in a 389 DS archive
+description: Count completed searches in one archive and locate the supporting access-log records.
+instructions: |
+  Call investigate_slow_searches with server_name "archive" and the supplied incident window.
+  Report the finding, evidence references and coverage gaps. If the tool is unavailable
+  or returns an error, report that the investigation could not be completed.
+parameters:
+  - key: start
+    input_type: string
+    requirement: required
+    description: Inclusive start timestamp with a UTC offset.
+  - key: end
+    input_type: string
+    requirement: required
+    description: Inclusive end timestamp with a UTC offset.
+prompt: "Investigate completed searches from {{ start }} through {{ end }}."
+extensions:
+  - name: ldap_archive
+    type: stdio
+    cmd: "{{ recipe_dir }}/../../../bin/ldap-assistant-mcp"
+    args: [serve-archive, --config, ./ldap-archive-case.json]
+    envs:
+      LDAP_MCP_EXPOSE_SENSITIVE_DATA: "false"
+      LDAP_MCP_DEBUG: "false"
+      LDAP_MCP_METRICS_ENABLED: "false"
+    available_tools:
+      - investigate_slow_searches

@@ -35,6 +35,7 @@ from ldap_assistant_mcp.dirsrv_mcp.tools import (
     register_user_tools,
 )
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_error_message
+from ldap_assistant_mcp.dirsrv_mcp.tools.logs import register_slow_search_tool
 from ldap_assistant_mcp.core import (
     LDAPAssistantMCP,
     LDAPServerConfig,
@@ -108,6 +109,7 @@ class DirSrvMCP(LDAPAssistantMCP):
         servers: Optional[Iterable[LDAPServerConfig]] = None,
         connection_manager: Optional[ConnectionManager] = None,
         settings: Optional[MCPSettings] = None,
+        archive_only: bool = False,
         name: str = "389ds-mcp",
         instructions: Optional[str] = None,
         **kwargs: Any,
@@ -125,6 +127,21 @@ class DirSrvMCP(LDAPAssistantMCP):
         # Use provided settings, loaded settings, or defaults
         # Note: We use _mcp_settings to avoid conflict with FastMCP's settings property
         self._mcp_settings = settings or loaded_settings or MCPSettings.from_env()
+        if archive_only:
+            if len(merged_servers) != 1 or not merged_servers[0].is_archive:
+                raise ValueError("The archive profile requires exactly one archive in the inventory.")
+            archive = merged_servers[0]
+            if not archive.archive_path or archive.config_path or archive.logs_path:
+                raise ValueError("Use archive_path and optional instance_name without separate config or log paths.")
+            if (
+                self._mcp_settings.expose_sensitive_data
+                or self._mcp_settings.debug
+                or self._mcp_settings.metrics_enabled
+            ):
+                raise ValueError("The archive profile requires sensitive-data exposure, debug and metrics to be off.")
+            # The operator's inventory label may identify a customer.
+            merged_servers = [archive.copy_with(name="archive")]
+            instructions = "Use investigate_slow_searches with server_name='archive' and an inclusive incident window."
         from ldap_assistant_mcp.metrics.settings import metrics_settings
         metrics_settings({key: getattr(self._mcp_settings, key) for key in
                           ('metrics_enabled', 'metrics_file', 'metrics_max_bytes')})
@@ -197,6 +214,10 @@ class DirSrvMCP(LDAPAssistantMCP):
                 "configuration values. Use only with trusted/local LLMs — "
                 "never with public LLMs against production directories."
             )
+
+        if archive_only:
+            register_slow_search_tool(self)
+            return
 
         self._register_prompts()
         self._register_tools()
