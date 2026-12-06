@@ -1,6 +1,7 @@
 """Exercise the archive profile through the same stdio entry point Goose launches."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -9,12 +10,32 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import McpError
 
+import ldap_assistant_mcp
 from ldap_assistant_mcp.main import _run_cli
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/slow_search/slow-search.tar.gz"
 ARCHIVE = {"name": "private-case-label", "is_archive": True, "archive_path": str(FIXTURE),
            "instance_name": "slapd-blue"}
+
+
+def test_missing_inventory_path_is_private_on_stderr(tmp_path):
+    case_dir = tmp_path / "synthetic-private-case"
+    case_dir.mkdir()
+    missing_inventory = case_dir / "synthetic-private-inventory.json"
+    result = subprocess.run(
+        [sys.executable, "-m", "ldap_assistant_mcp.main", "serve-archive", "--config", str(missing_inventory)],
+        cwd=tmp_path,
+        env={"HOME": str(tmp_path), "PYTHONPATH": str(Path(ldap_assistant_mcp.__file__).resolve().parents[1])},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "config" in result.stderr.lower() or "inventory" in result.stderr.lower()
+    assert case_dir.name not in result.stderr
+    assert missing_inventory.name not in result.stderr
 
 
 async def test_archive_profile_stdio(tmp_path):

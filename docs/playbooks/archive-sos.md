@@ -41,6 +41,8 @@ Add an archive entry to `servers.json` (no credentials needed):
 }
 ```
 
+- If a case contains several SOS reports, set `archive_path` to the specific
+  tarball or extracted report directory you want to investigate.
 - `instance_name` is only needed when the report contains **multiple**
   instances; omit it otherwise.
 - For a logs-only or unusually laid-out extract, `config_path` and
@@ -151,6 +153,9 @@ audit log collected).
 ## Step 2 — Static config lint: `validate_configuration`
 
 > *"Validate the configuration in the customer-sos archive."*
+
+If a setting is missing from dse.ldif, the result lists the affected check in
+`checks_failed` and reports partial evidence.
 
 Runs the offline equivalent of `run_healthcheck` against dse.ldif: nsState
 (replica clock skew), password storage scheme, TLS minimum version, access

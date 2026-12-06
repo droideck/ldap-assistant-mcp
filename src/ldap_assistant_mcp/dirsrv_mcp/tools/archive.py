@@ -140,7 +140,7 @@ def _sanitize_analysis(sanitizer, sanitized: Dict[str, Any]) -> None:
             ]
         # Preserve safe scalar keys; error/reason text is sanitized so
         # nested healthcheck errors cannot bypass the privacy scrub.
-        for k in ("total_findings", "available"):
+        for k in ("total_findings", "available", "passed", "parse_status"):
             if k in hc:
                 safe_hc[k] = hc[k]
         for k in ("error", "reason"):
@@ -346,7 +346,7 @@ def _build_archive_analysis(
     if sos_commands_dir and os.path.isdir(sos_commands_dir):
         available_data["sos_commands_dir"] = True
         # Look for dsctl_*_healthcheck files
-        hc_files = sorted(glob.glob(os.path.join(sos_commands_dir, "dsctl_*_healthcheck")))
+        hc_files = sorted(glob.glob(os.path.join(glob.escape(sos_commands_dir), "dsctl_*_healthcheck")))
         if hc_files:
             hc_file = _select_healthcheck_file(hc_files, ds.serverid)
             if hc_file is None:
@@ -434,8 +434,15 @@ def _run_config_validation(
             "error": format_error_message(e),
         })
 
-    checks_run.append("config:password_scheme")
-    pw_scheme = dse.get("cn=config", "nsslapd-rootpwstoragescheme", single=True)
+    def observed_setting(check: str, attribute: str, dn: str = "cn=config") -> Optional[str]:
+        value = dse.get(dn, attribute, single=True)
+        if value and value.strip():
+            checks_run.append(check)
+            return value.strip()
+        checks_failed.append({"check": check, "error": f"No value for {attribute} in dse.ldif."})
+        return None
+
+    pw_scheme = observed_setting("config:password_scheme", "nsslapd-rootpwstoragescheme")
     if pw_scheme:
         if pw_scheme.lower().replace("_", "-").replace("{", "").replace("}", "") not in _GOOD_PW_SCHEMES:
             findings.append(format_finding(
@@ -448,8 +455,7 @@ def _run_config_validation(
                 metadata={"attribute": "nsslapd-rootpwstoragescheme", "current": pw_scheme},
             ))
 
-    checks_run.append("config:tls_version")
-    tls_min = dse.get("cn=encryption,cn=config", "sslVersionMin", single=True)
+    tls_min = observed_setting("config:tls_version", "sslVersionMin", "cn=encryption,cn=config")
     if tls_min:
         if tls_min.lower().replace(" ", "") not in _GOOD_TLS_VERSIONS:
             findings.append(format_finding(
@@ -462,8 +468,7 @@ def _run_config_validation(
                 metadata={"attribute": "sslVersionMin", "current": tls_min},
             ))
 
-    checks_run.append("config:log_buffering")
-    log_buffering = dse.get("cn=config", "nsslapd-accesslog-logbuffering", single=True)
+    log_buffering = observed_setting("config:log_buffering", "nsslapd-accesslog-logbuffering")
     if log_buffering and log_buffering.lower() == "off":
         findings.append(format_finding(
             title="Access Log Buffering Disabled",
@@ -475,9 +480,8 @@ def _run_config_validation(
             metadata={"attribute": "nsslapd-accesslog-logbuffering", "current": "off"},
         ))
 
-    checks_run.append("config:audit_logging")
-    audit_enabled = dse.get("cn=config", "nsslapd-auditlog-logging-enabled", single=True)
-    if not audit_enabled or audit_enabled.lower() != "on":
+    audit_enabled = observed_setting("config:audit_logging", "nsslapd-auditlog-logging-enabled")
+    if audit_enabled and audit_enabled.lower() != "on":
         findings.append(format_finding(
             title="Audit Logging Disabled",
             severity=Severity.MEDIUM,
@@ -485,12 +489,11 @@ def _run_config_validation(
             details="nsslapd-auditlog-logging-enabled is not 'on'. Audit logs are essential for change tracking and compliance.",
             remediation="Enable audit logging: set nsslapd-auditlog-logging-enabled to on",
             server=server_name,
-            metadata={"attribute": "nsslapd-auditlog-logging-enabled", "current": audit_enabled or "not set"},
+            metadata={"attribute": "nsslapd-auditlog-logging-enabled", "current": audit_enabled},
         ))
 
-    checks_run.append("config:security")
-    security = dse.get("cn=config", "nsslapd-security", single=True)
-    if not security or security.lower() != "on":
+    security = observed_setting("config:security", "nsslapd-security")
+    if security and security.lower() != "on":
         findings.append(format_finding(
             title="TLS/SSL Security Disabled",
             severity=Severity.HIGH,
@@ -498,11 +501,10 @@ def _run_config_validation(
             details="nsslapd-security is not enabled. All LDAP traffic is unencrypted.",
             remediation="Enable TLS: set nsslapd-security to on and configure certificates",
             server=server_name,
-            metadata={"attribute": "nsslapd-security", "current": security or "not set"},
+            metadata={"attribute": "nsslapd-security", "current": security},
         ))
 
-    checks_run.append("config:anonymous_access")
-    anon_access = dse.get("cn=config", "nsslapd-allow-anonymous-access", single=True)
+    anon_access = observed_setting("config:anonymous_access", "nsslapd-allow-anonymous-access")
     if anon_access and anon_access.lower() == "on":
         findings.append(format_finding(
             title="Anonymous Access Fully Enabled",

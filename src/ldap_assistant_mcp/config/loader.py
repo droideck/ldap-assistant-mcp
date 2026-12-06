@@ -212,8 +212,6 @@ def _load_from_file(file_path: str) -> ServerListConfig:
             an inline "bind_password" while being a symlink or
             group/other-readable
     """
-    logger.info(f"Loading server configuration from {file_path}")
-
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"Config file not found: {file_path}")
 
@@ -253,10 +251,9 @@ def _check_config_file_permissions(file_path: str, data: Any) -> None:
     if not has_inline_password:
         if is_symlink:
             logger.warning(
-                "Config file %s is a symlink. It contains no inline "
+                "Config file is a symlink. It contains no inline "
                 "bind_password, so it will be loaded — but prefer pointing "
-                "LDAP_SERVERS_CONFIG at the real file.",
-                file_path,
+                "LDAP_SERVERS_CONFIG at the real file."
             )
         return
 

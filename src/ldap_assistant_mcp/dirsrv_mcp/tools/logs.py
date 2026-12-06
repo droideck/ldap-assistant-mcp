@@ -34,7 +34,7 @@ from pydantic import Field
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from ldap_assistant_mcp.dirsrv_mcp.archive.loader import _extract_instance_name
+from ldap_assistant_mcp.dirsrv_mcp.archive.loader import AmbiguousArchiveError, _extract_instance_name
 from ldap_assistant_mcp.dirsrv_mcp.connection import is_archive_server, is_local_server
 from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import dn_equals, is_under_dn
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_tool_error
@@ -767,7 +767,8 @@ def _log_family_paths(log_path: Optional[str], include_archived: bool = False) -
     """
     paths: List[str] = []
     if include_archived and log_path:
-        paths.extend(p for p in sorted(globmod.glob(f"{log_path}.*-*")) if os.path.isfile(p))
+        rotations = globmod.glob(f"{globmod.escape(log_path)}.*-*")
+        paths.extend(p for p in sorted(rotations) if os.path.isfile(p))
     if log_path and os.path.isfile(log_path):
         paths.append(log_path)
     return paths
@@ -1712,6 +1713,8 @@ def archive_slow_searches(manager, server_name: str, start: str, end: str) -> Di
     scope.update(start=start.strip(), end=end.strip())
     try:
         ds = manager.connect(server_name)
+    except AmbiguousArchiveError as exc:
+        return {**scope, "error_code": CODE_INVALID_CONFIG, "error": str(exc)}
     except (OSError, ValueError, tarfile.TarError, EOFError):
         return {**scope, "error_code": CODE_INVALID_CONFIG,
                 "error": "Cannot open the selected archive instance. Check the archive path and instance_name."}

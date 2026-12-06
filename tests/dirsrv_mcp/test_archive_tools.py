@@ -947,6 +947,28 @@ def weak_archive_mcp(archive_env, tmp_path):
 
 class TestAnalyzeArchive:
 
+    @pytest.mark.parametrize(("output", "status", "passed"), [
+        ("No issues found.", "passed", True),
+        ("2 Issues found! Generating report ...", "unknown", False),
+    ])
+    async def test_private_healthcheck_preserves_parse_status(
+        self, analysis_privacy_archive_mcp, analysis_archive_dir, output, status, passed
+    ):
+        sos_dir = analysis_archive_dir / "sos_commands" / "dirsrv"
+        sos_dir.mkdir(parents=True)
+        marker = "synthetic-private-report-marker"
+        (sos_dir / "dsctl_slapd-testinst_healthcheck").write_text(f"{marker}\n{output}\n")
+
+        async with Client(analysis_privacy_archive_mcp) as client:
+            result = await client.call_tool("analyze_archive", {"server_name": "priv-archive"})
+
+        healthcheck = result.data["sos_healthcheck"]
+        assert healthcheck["total_findings"] == 0
+        assert marker not in str(result.content)
+        assert marker not in str(result.data)
+        assert healthcheck["parse_status"] == status
+        assert healthcheck["passed"] is passed
+
     def test_basic_analysis(self, analysis_archive_mcp):
         async def run():
             async with Client(analysis_archive_mcp) as client:
@@ -1087,6 +1109,23 @@ class TestAnalyzeArchive:
 
 
 class TestValidateConfiguration:
+
+    async def test_incomplete_config_cannot_pass_unobserved_checks(
+        self, analysis_privacy_archive_mcp, analysis_archive_dir
+    ):
+        dse = analysis_archive_dir / "etc" / "dirsrv" / "slapd-testinst" / "dse.ldif"
+        dse.write_text(
+            "dn: cn=config\nobjectClass: top\n"
+            "nsslapd-security: on\nnsslapd-auditlog-logging-enabled: on\n\n"
+        )
+        async with Client(analysis_privacy_archive_mcp) as client:
+            result = await client.call_tool("validate_configuration", {"server_name": "priv-archive"})
+
+        report = result.data
+        assert report["evidence_status"] == "partial"
+        assert not report["summary"].upper().startswith("HEALTHY")
+        assert {"config:security", "config:audit_logging"} <= set(report["checks_run"])
+        assert {"config:password_scheme", "config:tls_version"}.isdisjoint(report["checks_run"])
 
     def test_clean_config(self, analysis_archive_mcp):
         """ANALYSIS_DSE_LDIF has mostly good config — should find limited issues."""

@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import re
+import shutil
 import tarfile
 from datetime import datetime
 from pathlib import Path
@@ -164,6 +165,35 @@ def test_scope_errors(tmp_path, capsys):
     assert "instance_name" in cli(inventory(tmp_path, tree, instance_name="slapd-absent"), capsys, rc=2)["error"]
     mismatch = inventory(tmp_path, tree, logs_path=str(tree / "var/log/dirsrv/slapd-green"))
     assert "disagree" in cli(mismatch, capsys, rc=2)["error"]
+
+
+def test_multiple_sos_reports_require_explicit_selection(tmp_path, capsys):
+    case_dir = tmp_path / "case"
+    for case, expected_slow in [("bind", 0), ("search", 2)]:
+        report_dir = case_dir / f"sosreport-{case}"
+        with tarfile.open(FIXTURES / f"slow-{case}.tar.gz") as tar:
+            tar.extractall(report_dir, filter="data")
+
+        selected = cli(inventory(tmp_path, report_dir), capsys)
+        assert selected["evidence_status"] == "complete"
+        assert selected["results"]["search"]["slow"] == expected_slow
+
+    ambiguous = cli(inventory(tmp_path, case_dir), capsys, rc=2)
+    assert ambiguous["evidence_status"] == "unavailable"
+    assert ambiguous["error"]
+    assert "results" not in ambiguous
+
+
+def test_select_extracted_report_beside_tarball(tmp_path, capsys):
+    report_dir = extract(tmp_path, "search").rename(tmp_path / "sosreport-[1]")
+    tarball = tmp_path / "attachment-2.tar.gz"
+    shutil.copyfile(FIXTURES / "slow-bind.tar.gz", tarball)
+
+    ambiguous = cli(inventory(tmp_path, tmp_path), capsys, rc=2)
+    assert ambiguous["evidence_status"] == "unavailable"
+    assert "archive_path" in ambiguous["error"]
+    assert cli(inventory(tmp_path, report_dir), capsys)["results"]["search"]["slow"] == 2
+    assert cli(inventory(tmp_path, tarball), capsys)["results"]["search"]["slow"] == 0
 
 
 def test_reference_cap_preserves_counts_and_late_slow_result(tmp_path, capsys):

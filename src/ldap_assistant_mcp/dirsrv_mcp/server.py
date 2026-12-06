@@ -265,11 +265,7 @@ class DirSrvMCP(LDAPAssistantMCP):
                 # would silently discard every configured server and boot with
                 # only the env-fallback default (invisible on stdio transport),
                 # so fail loudly with the path and the underlying error.
-                self.logger.error(
-                    "Failed to load server configuration from '%s': %s",
-                    explicit_config,
-                    exc,
-                )
+                self.logger.error("Failed to load server configuration (%s)", type(exc).__name__)
                 raise RuntimeError(
                     f"Failed to load LDAP server configuration from "
                     f"'{explicit_config}': {type(exc).__name__}: {exc}"

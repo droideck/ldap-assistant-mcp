@@ -514,8 +514,12 @@ def _run_cli(args: List[str]) -> int:
     if ns.command == "serve-archive":
         try:
             server = DirSrvMCP(config_path=ns.config, archive_only=True)
-        except (OSError, ValueError, RuntimeError) as exc:
-            print(f"Archive profile startup failed: {exc}", file=sys.stderr)
+        except (OSError, ValueError, RuntimeError):
+            print(
+                "Archive profile startup failed. Check that the inventory is readable, contains one "
+                "archive with archive_path, and has debug, metrics and sensitive-data exposure disabled.",
+                file=sys.stderr,
+            )
             return 1
         server.run(transport="stdio")
         return 0

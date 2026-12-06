@@ -30,6 +30,12 @@ MAX_ARCHIVE_TOTAL_BYTES = 20 * 1024**3  # 20 GB
 MAX_ARCHIVE_MEMBERS = 500_000
 # Keep at least this much free disk after extraction.
 _MIN_FREE_DISK_BYTES = 1 * 1024**3  # 1 GB
+_TARBALL_SUFFIXES = (".tar", ".tar.xz", ".tar.gz", ".tar.bz2", ".tgz")
+
+
+class AmbiguousArchiveError(ValueError):
+    """The supplied directory contains multiple candidate SOS reports."""
+
 
 @dataclass
 class ArchiveLayout:
@@ -189,7 +195,7 @@ def _is_tarball(path: str) -> bool:
     compressed variants regardless of how the file is named.
     """
     lower = path.lower()
-    if any(lower.endswith(ext) for ext in (".tar", ".tar.xz", ".tar.gz", ".tar.bz2", ".tgz")):
+    if lower.endswith(_TARBALL_SUFFIXES):
         return True
     try:
         return tarfile.is_tarfile(path)
@@ -247,18 +253,44 @@ def _scan_directory(
         instance_name: Optional instance to select when multiple are present.
             If omitted and multiple instances exist, raises ValueError.
     """
-    nested = sorted(glob.glob(os.path.join(root, "sosreport-*")))
-    if nested and os.path.isdir(nested[0]):
-        root = nested[0]
+    layout = _layout_in_directory(root, instance_name)
+    if layout is not None:
+        return layout
 
+    # A tar often wraps the SOS tree in a single top-level directory. A
+    # case directory can instead hold several attachments for different hosts.
+    reports = []
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if entry.is_dir():
+                if "sosreport-" in entry.name or os.path.isdir(os.path.join(entry.path, "etc", "dirsrv")):
+                    reports.append(entry.path)
+            elif entry.is_file() and entry.name.lower().endswith(_TARBALL_SUFFIXES):
+                reports.append(entry.path)
+    if len(reports) > 1:
+        raise AmbiguousArchiveError("Multiple possible SOS reports. Set archive_path to one report directory or tarball.")
+    if reports and os.path.isdir(reports[0]):
+        layout = _layout_in_directory(reports[0], instance_name)
+        if layout is not None:
+            return layout
+
+    raise FileNotFoundError(
+        f"No dse.ldif found in archive at '{root}'. "
+        "Expected SOS report structure (etc/dirsrv/slapd-*/dse.ldif) "
+        "or a directory containing dse.ldif."
+    )
+
+
+def _layout_in_directory(root: str, instance_name: Optional[str]) -> Optional[ArchiveLayout]:
+    root_pattern = glob.escape(root)
     # Pattern 1: Standard SOS layout — etc/dirsrv/slapd-*/dse.ldif
-    dse_matches = sorted(glob.glob(os.path.join(root, "etc", "dirsrv", "slapd-*", "dse.ldif")))
+    dse_matches = sorted(glob.glob(os.path.join(root_pattern, "etc", "dirsrv", "slapd-*", "dse.ldif")))
     if dse_matches:
         dse_path = _select_instance(dse_matches, instance_name)
         return _build_sos_layout(root, dse_path)
 
     # Pattern 2: Direct slapd-* directory (user extracted just the instance dir)
-    dse_direct = sorted(glob.glob(os.path.join(root, "slapd-*", "dse.ldif")))
+    dse_direct = sorted(glob.glob(os.path.join(root_pattern, "slapd-*", "dse.ldif")))
     if dse_direct:
         dse_path = _select_instance(dse_direct, instance_name)
         config_dir = os.path.dirname(dse_path)
@@ -282,11 +314,7 @@ def _scan_directory(
             schema_dir=os.path.join(root, "schema") if os.path.isdir(os.path.join(root, "schema")) else None,
         )
 
-    raise FileNotFoundError(
-        f"No dse.ldif found in archive at '{root}'. "
-        "Expected SOS report structure (etc/dirsrv/slapd-*/dse.ldif) "
-        "or a directory containing dse.ldif."
-    )
+    return None
 
 def _build_sos_layout(root: str, dse_path: str) -> ArchiveLayout:
     """Build ArchiveLayout from a standard SOS report directory."""
