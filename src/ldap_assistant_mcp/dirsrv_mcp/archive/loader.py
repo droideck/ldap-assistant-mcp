@@ -253,12 +253,47 @@ def _scan_directory(
         instance_name: Optional instance to select when multiple are present.
             If omitted and multiple instances exist, raises ValueError.
     """
-    layout = _layout_in_directory(root, instance_name)
-    if layout is not None:
-        return layout
+    archive_type, files = _find_dse_files(root)
+    wrapped_root = _nested_report(root, has_layout=bool(files))
+    if wrapped_root:
+        root = wrapped_root
+        archive_type, files = _find_dse_files(root)
+        _nested_report(root, has_layout=bool(files))
+    if not files:
+        raise FileNotFoundError(
+            f"No dse.ldif found in archive at '{root}'. "
+            "Expected SOS report structure (etc/dirsrv/slapd-*/dse.ldif) "
+            "or a directory containing dse.ldif."
+        )
 
-    # A tar often wraps the SOS tree in a single top-level directory. A
-    # case directory can instead hold several attachments for different hosts.
+    dse_path = files[0] if archive_type == "config_only" else _select_instance(files, instance_name)
+    if archive_type == "sos_report":
+        return _build_sos_layout(root, dse_path)
+    config_dir = os.path.dirname(dse_path)
+    schema_dir = os.path.join(config_dir, "schema")
+    return ArchiveLayout(
+        archive_type=archive_type,
+        instance_name=_extract_instance_name(config_dir) if archive_type == "manual_extract" else None,
+        config_dir=config_dir,
+        dse_ldif_path=dse_path,
+        cert_dir=config_dir,
+        schema_dir=schema_dir if os.path.isdir(schema_dir) else None,
+    )
+
+
+def _find_dse_files(root: str) -> Tuple[str, List[str]]:
+    """Identify the report layout before selecting an instance inside it."""
+    for kind, pattern in (("sos_report", "etc/dirsrv/slapd-*/dse.ldif"),
+                          ("manual_extract", "slapd-*/dse.ldif")):
+        paths = sorted(glob.glob(os.path.join(glob.escape(root), pattern)))
+        if paths:
+            return kind, paths
+    path = os.path.join(root, "dse.ldif")
+    return "config_only", [path] if os.path.isfile(path) else []
+
+
+def _nested_report(root: str, *, has_layout: bool) -> Optional[str]:
+    """Reject competing reports and identify a single directory wrapper."""
     reports = []
     with os.scandir(root) as entries:
         for entry in entries:
@@ -267,53 +302,10 @@ def _scan_directory(
                     reports.append(entry.path)
             elif entry.is_file() and entry.name.lower().endswith(_TARBALL_SUFFIXES):
                 reports.append(entry.path)
-    if len(reports) > 1:
+    if len(reports) > 1 or (reports and has_layout):
         raise AmbiguousArchiveError("Multiple possible SOS reports. Set archive_path to one report directory or tarball.")
     if reports and os.path.isdir(reports[0]):
-        layout = _layout_in_directory(reports[0], instance_name)
-        if layout is not None:
-            return layout
-
-    raise FileNotFoundError(
-        f"No dse.ldif found in archive at '{root}'. "
-        "Expected SOS report structure (etc/dirsrv/slapd-*/dse.ldif) "
-        "or a directory containing dse.ldif."
-    )
-
-
-def _layout_in_directory(root: str, instance_name: Optional[str]) -> Optional[ArchiveLayout]:
-    root_pattern = glob.escape(root)
-    # Pattern 1: Standard SOS layout — etc/dirsrv/slapd-*/dse.ldif
-    dse_matches = sorted(glob.glob(os.path.join(root_pattern, "etc", "dirsrv", "slapd-*", "dse.ldif")))
-    if dse_matches:
-        dse_path = _select_instance(dse_matches, instance_name)
-        return _build_sos_layout(root, dse_path)
-
-    # Pattern 2: Direct slapd-* directory (user extracted just the instance dir)
-    dse_direct = sorted(glob.glob(os.path.join(root_pattern, "slapd-*", "dse.ldif")))
-    if dse_direct:
-        dse_path = _select_instance(dse_direct, instance_name)
-        config_dir = os.path.dirname(dse_path)
-        return ArchiveLayout(
-            archive_type="manual_extract",
-            instance_name=_extract_instance_name(config_dir),
-            config_dir=config_dir,
-            dse_ldif_path=dse_path,
-            cert_dir=config_dir,
-            schema_dir=os.path.join(config_dir, "schema") if os.path.isdir(os.path.join(config_dir, "schema")) else None,
-        )
-
-    # Pattern 3: dse.ldif directly in root
-    dse_root = os.path.join(root, "dse.ldif")
-    if os.path.isfile(dse_root):
-        return ArchiveLayout(
-            archive_type="config_only",
-            config_dir=root,
-            dse_ldif_path=dse_root,
-            cert_dir=root,
-            schema_dir=os.path.join(root, "schema") if os.path.isdir(os.path.join(root, "schema")) else None,
-        )
-
+        return reports[0]
     return None
 
 def _build_sos_layout(root: str, dse_path: str) -> ArchiveLayout:

@@ -159,13 +159,18 @@ class SourceAttributionMiddleware(Middleware):
             ref = None
             metadata = finding.get("metadata") or {}
             suffix = metadata.get("suffix")
+            if "evidence_ref" in finding:
+                if name is None and suffix in data.get("suffixes", {}):
+                    failed = data["suffixes"][suffix].get("failed_servers", [])
+                    finding["source_names"] = [alias for alias in sources if alias in failed]
+                continue
             if "error" in data or name in data.get("servers_failed", []):
                 finding["evidence_ref"] = None
                 continue
             if name in data.get("detailed_metrics", {}):
                 token = name.replace("~", "~0").replace("/", "~1")
                 ref = f"/detailed_metrics/{token}"
-            elif suffix is not None and suffix in data.get("suffixes", {}):
+            elif name is None and suffix is not None and suffix in data.get("suffixes", {}):
                 roles = data["suffixes"][suffix]
                 finding["source_names"] = [
                     alias for alias in sources

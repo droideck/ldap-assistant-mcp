@@ -14,11 +14,13 @@ import ldap
 
 from lib389._constants import ReplicaRole
 from lib389.conflicts import ConflictEntries, GlueEntries
+from lib389.properties import AGMT_UPDATE_STATUS, AGMT_UPDATE_STATUS_JSON
 from lib389.replica import Replicas, RUV
 
 from mcp.types import ToolAnnotations
 
 from ldap_assistant_mcp.dirsrv_mcp.connection import is_offline_or_archive
+from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import dn_equals
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_error_message, format_tool_error
 from ldap_assistant_mcp.lib.result_formatter import Severity, format_finding
 
@@ -199,9 +201,31 @@ def _parse_ruv_for_display(ruv: RUV) -> Dict[str, Any]:
 def _agreement_status(agmt, mcp: DirSrvMCP) -> Dict[str, Any]:
     # lib389 may reuse supplier credentials for a second bind to the consumer.
     if len(mcp.server_configs) > 1:
-        return {"msg": "Unknown", "state": "unknown",
-                "reason": "Consumer status requires a separate LDAP target."}
-    return json.loads(agmt.get_agmt_status(return_json=True))
+        raw = agmt.get_attr_val_utf8(AGMT_UPDATE_STATUS_JSON)
+        try:
+            update = json.loads(raw) if raw else None
+        except json.JSONDecodeError:
+            update = None
+        if isinstance(update, dict) and update.get("state") in ("green", "amber", "red"):
+            return {
+                "msg": "Unknown",
+                "state": update["state"],
+                "reason": update.get("message") or "No supplier update message.",
+            }
+        # The legacy "Error (N)" prefix also appears on successful updates
+        # and busy replicas. Only an explicit LDAP error establishes failure.
+        legacy = agmt.get_attr_val_utf8(AGMT_UPDATE_STATUS) or ""
+        error = " - ldap error:" in legacy.lower()
+        return {"msg": "Unknown", "state": "red" if error else "unknown",
+                "reason": legacy or "Consumer status requires a separate LDAP target."}
+
+    status = json.loads(agmt.get_agmt_status(return_json=True))
+    # lib389 can swallow a consumer read error and return a normal status
+    # containing a sentinel in place of either CSN.
+    if any(not status.get(key) or status[key].lower() in ("unknown", "unavailable")
+           for key in ("agmt_maxcsn", "con_maxcsn")):
+        status["msg"] = "Unknown"
+    return status
 
 
 def _get_agreement_details(agmt, mcp: DirSrvMCP) -> Dict[str, Any]:
@@ -429,7 +453,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
             error_count = sum(1 for f in findings if f.get("severity") in ["critical", "high"])
 
             consumer_unknown = any(
-                agmt.get("status", {}).get("state") == "unknown"
+                agmt.get("status", {}).get("msg", "Unknown") == "Unknown"
                 for replica in replicas_data for agmt in replica.get("agreements", [])
             )
             if error_count > 0:
@@ -514,6 +538,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
         # Agreement/replica collection failures: without this evidence the
         # edge-level topology analysis for the affected suffixes is UNKNOWN.
         agreement_errors: List[Dict[str, Any]] = []
+        observed_topology = False
 
         for server_name in server_names:
             # Skip offline/archive servers - they can't provide live replication status
@@ -548,7 +573,10 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                 replicas_obj = Replicas(ds)
                 replicas_list = replicas_obj.list()
 
+                if not replicas_list:
+                    observed_topology = True
                 for replica in replicas_list:
+                    suffix = None
                     try:
                         suffix = replica.get_suffix()
                         role = replica.get_role()
@@ -560,6 +588,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                             "replica_id": rid,
                         }
                         server_info["replicas"].append(replica_data)
+                        observed_topology = True
 
                         # Track suffixes across topology
                         if suffix not in topology["suffixes"]:
@@ -601,7 +630,8 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                         mcp.logger.warning("Error processing replica on %s: %s", server_name, e)
                         agreement_errors.append({
                             "server": server_name,
-                            "suffix": None,
+                            "suffix": suffix,
+                            "probe": "replica details",
                             "error": format_error_message(e),
                         })
 
@@ -629,21 +659,28 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
         # Resolve agreement targets (host:port) to configured server names so
         # the analysis can reason about actual edges, not just role counts.
         endpoint_to_server: Dict[tuple, str] = {}
-        for name in server_names:
+        live_configs = {
+            name: cfg for name, cfg in mcp.server_configs.items()
+            if not (cfg.is_archive or cfg.is_offline)
+        }
+        for name, cfg in live_configs.items():
             try:
-                cfg = mcp.connection_manager.get_config(name)
                 parsed = urlparse(cfg.ldap_url)
                 host = (parsed.hostname or "").lower()
                 port = parsed.port or (636 if parsed.scheme == "ldaps" else 389)
             except Exception:
                 continue
-            if host:
-                endpoint_to_server[(host, str(port))] = name
+            endpoint = (host, str(port))
+            if host and (endpoint not in endpoint_to_server or name in server_names):
+                endpoint_to_server[endpoint] = name
 
-        subset = len(server_names) < len(mcp.server_configs)
-        incomplete_servers = {e["server"] for e in agreement_errors}
-
+        subset = bool(live_configs.keys() - set(server_names))
+        incomplete_live_scope = bool(live_configs.keys() - {s["name"] for s in topology["servers"]})
         for suffix, roles in topology["suffixes"].items():
+            read_errors = [e for e in agreement_errors if e["suffix"] is None or dn_equals(e["suffix"], suffix)]
+            roles_complete = not incomplete_live_scope and not any(
+                e.get("probe") == "replica details" for e in read_errors
+            )
             members: List[str] = []
             for role_key in ("suppliers", "hubs", "consumers"):
                 for member in roles.get(role_key, []):
@@ -673,11 +710,10 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
             outgoing = {m: [e for e in enabled_edges if e["source"] == m] for m in members}
             incoming = {m: [e for e in enabled_edges if e["target_server"] == m] for m in members}
 
-            if incomplete_servers & set(members):
+            if read_errors:
                 analysis_status = "unknown"
-            elif unresolved or subset:
-                # Some agreement targets do not match any configured server;
-                # inbound-edge conclusions would be guesses.
+            elif unresolved or incomplete_live_scope:
+                # An unobserved peer may supply an inbound agreement.
                 analysis_status = "partial"
             else:
                 analysis_status = "complete"
@@ -692,7 +728,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
             roles["analysis_status"] = analysis_status
 
             # Check for single supplier (no redundancy)
-            if not subset and len(roles["suppliers"]) == 1 and (roles["hubs"] or roles["consumers"]):
+            if roles_complete and len(roles["suppliers"]) == 1 and (roles["hubs"] or roles["consumers"]):
                 topology["findings"].append(
                     format_finding(
                         title=f"Single Supplier for {suffix}",
@@ -705,7 +741,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                 )
 
             # Check for consumers with no suppliers
-            if not subset and roles["consumers"] and not roles["suppliers"]:
+            if roles_complete and roles["consumers"] and not roles["suppliers"]:
                 topology["findings"].append(
                     format_finding(
                         title=f"Orphaned Consumers for {suffix}",
@@ -718,7 +754,8 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                 )
 
             if analysis_status == "unknown":
-                affected = sorted(incomplete_servers & set(members))
+                affected = sorted({e["server"] for e in read_errors})
+                roles["failed_servers"] = affected
                 topology["findings"].append(
                     format_finding(
                         title=f"Topology Analysis Incomplete for {suffix}",
@@ -727,7 +764,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                         details=f"Agreement collection failed on: {', '.join(affected)}",
                         remediation="Check the recorded agreement_errors, fix access to the affected servers, and re-run the topology analysis",
                         metadata={"suffix": suffix, "servers": affected},
-                    )
+                    ) | {"evidence_ref": None}
                 )
             elif analysis_status == "partial" and unresolved:
                 topology["findings"].append(
@@ -788,16 +825,20 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                     remediation="Check server connectivity and permissions, then re-run the topology analysis",
                     server=err["server"],
                     metadata={"suffix": err.get("suffix")},
-                )
+                ) | {"evidence_ref": None}
             )
 
         total_replicas = sum(len(s.get("replicas", [])) for s in topology["servers"])
         if topology["findings"]:
             summary = f"ISSUES DETECTED: Topology has {len(topology['findings'])} potential issues"
+        elif incomplete_live_scope:
+            summary = "PARTIAL: the selected servers do not cover the full live topology"
         else:
             summary = f"HEALTHY: {len(servers_checked)} servers, {total_replicas} replicas, {len(topology['agreements'])} agreements"
 
         topology["summary"] = "Selected servers only: " + summary if subset else summary
+        if incomplete_live_scope or agreement_errors or not observed_topology:
+            topology["evidence_status"] = "partial" if observed_topology else "unavailable"
         topology["selected_servers"] = server_names
         topology["servers_checked"] = servers_checked
         topology["servers_failed"] = servers_failed
@@ -894,19 +935,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                             lag_entry["state"] = status.get("state", "unknown")
                             lag_entry["reason"] = status.get("reason", "")
 
-                            if status.get("state") == "unknown":
-                                lag_entry["lag_status"] = "unknown"
-                                unknown_count += 1
-                            elif status.get("msg") == "In Synchronization":
-                                lag_entry["lag_status"] = "in_sync"
-                                in_sync_count += 1
-                            elif "Replication still in progress" in status.get("reason", ""):
-                                # Catching up is NOT synchronized: count it
-                                # separately so the summary cannot claim
-                                # "all in sync" during a catch-up.
-                                lag_entry["lag_status"] = "syncing"
-                                catching_up_count += 1
-                            elif status.get("state") == "red":
+                            if status.get("state") == "red":
                                 lag_entry["lag_status"] = "error"
                                 error_count += 1
                                 findings.append(
@@ -920,25 +949,29 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                                         metadata={"agreement": agmt_name, "suffix": rep_suffix},
                                     )
                                 )
+                            elif lag_entry["status"] == "Unknown" or lag_entry["state"] == "unknown":
+                                lag_entry["lag_status"] = "unknown"
+                                unknown_count += 1
+                            elif lag_entry["status"] == "In Synchronization":
+                                lag_entry["lag_status"] = "in_sync"
+                                in_sync_count += 1
+                            elif "Replication still in progress" in lag_entry["reason"]:
+                                lag_entry["lag_status"] = "syncing"
+                                catching_up_count += 1
                             else:
                                 lag_entry["lag_status"] = "lagging"
                                 lagging_count += 1
-
-                                # Try to determine lag severity
-                                supplier_csn = status.get("agmt_maxcsn", "")
-                                consumer_csn = status.get("con_maxcsn", "")
-                                if supplier_csn and consumer_csn and supplier_csn != "Unknown" and consumer_csn != "Unknown":
-                                    findings.append(
-                                        format_finding(
-                                            title=f"Replication Lag Detected: {agmt_name}",
-                                            severity=Severity.MEDIUM,
-                                            impact=f"Consumer {consumer_host} is behind supplier",
-                                            details=f"Supplier CSN: {supplier_csn}, Consumer CSN: {consumer_csn}",
-                                            remediation="Check network connectivity, consumer load, and changelog",
-                                            server=target,
-                                            metadata={"agreement": agmt_name, "suffix": rep_suffix},
-                                        )
+                                findings.append(
+                                    format_finding(
+                                        title=f"Replication Lag Detected: {agmt_name}",
+                                        severity=Severity.MEDIUM,
+                                        impact=f"Consumer {consumer_host} is behind supplier",
+                                        details=f"Supplier CSN: {lag_entry['supplier_csn']}, Consumer CSN: {lag_entry['consumer_csn']}",
+                                        remediation="Check network connectivity, consumer load, and changelog",
+                                        server=target,
+                                        metadata={"agreement": agmt_name, "suffix": rep_suffix},
                                     )
+                                )
 
                         except ldap.INVALID_CREDENTIALS as e:
                             # The consumer rejected the supplier's credentials
@@ -972,7 +1005,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
             elif failed_reads:
                 summary = "UNKNOWN: replication lag evidence could not be read completely"
             elif unknown_count > 0:
-                reason = "outside selected scope" if len(mcp.server_configs) > 1 else "consumer connection could not be established with supplier credentials"
+                reason = "outside selected scope" if len(mcp.server_configs) > 1 else "could not compare CSNs using supplier credentials"
                 summary = f"UNKNOWN: {unknown_count} of {total} agreement(s) have unknown consumer status ({reason})"
             elif catching_up_count > 0:
                 summary = (
@@ -984,6 +1017,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
             else:
                 summary = "No outbound replication agreements found"
 
+            missing_csns = any(entry["status"] == "Unknown" for entry in lag_data)
             return _sanitize_replication_result(mcp, {
                 "type": "replication_lag",
                 "server": target,
@@ -994,7 +1028,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                 "lagging_count": lagging_count,
                 "error_count": error_count,
                 "unknown_count": unknown_count,
-                **({"evidence_status": "partial"} if unknown_count or error_count else {}),
+                **({"evidence_status": "partial"} if unknown_count or missing_csns else {}),
                 **_read_gaps(failed_reads, bool(lag_data or completed_replicas)),
                 "lag_data": lag_data,
                 "findings": findings,
@@ -1365,7 +1399,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
             error_count = sum(1 for a in agreements_data if a.get("status", {}).get("state") == "red")
             warning_count = sum(1 for a in agreements_data if a.get("status", {}).get("state") == "amber")
 
-            consumer_unknown = any(a.get("status", {}).get("state") == "unknown" for a in agreements_data)
+            consumer_unknown = any(a.get("status", {}).get("msg", "Unknown") == "Unknown" for a in agreements_data)
             if error_count > 0:
                 summary = f"CRITICAL: {error_count} agreement(s) in error state"
             elif warning_count > 0:
