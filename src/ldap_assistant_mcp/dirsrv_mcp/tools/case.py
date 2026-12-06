@@ -140,10 +140,10 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
         Works in LOCAL, OFFLINE, and ARCHIVE modes (needs file access).
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
             include_rotated: Also inventory rotated/compressed log files.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "log_coverage", "error": "No server configured"}
 
@@ -206,18 +206,14 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
         file evidence, archives have no live evidence).
 
         Args:
-            server_names: Servers to snapshot (default: all configured,
+            server_names: Selected aliases (required for multi-source inventories with live LDAP,
                           capped at 25).
             focus: general (config + logs), logs, or config.
         """
         if focus not in ("general", "logs", "config"):
             raise ToolError("focus must be one of: general, logs, config")
 
-        all_names = mcp.connection_manager.get_server_names()
-        targets = server_names or all_names
-        unknown = [n for n in targets if n not in all_names]
-        if unknown:
-            raise ToolError(f"Unknown server(s): {', '.join(sorted(unknown))}")
+        targets = mcp.select_servers(server_names)
         skipped_servers = targets[_MAX_SNAPSHOT_SERVERS:]
         targets = targets[:_MAX_SNAPSHOT_SERVERS]
 
@@ -253,7 +249,7 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
         for server in targets:
             mode = _server_mode(mcp, server)
             ds = None
-            source = {"server": server, "mode": mode}
+            source = {"server": server, "mode": mode, **mcp.server_configs[server].investigation_metadata()}
             try:
                 ds = mcp.connection_manager.connect(server)
             except Exception as exc:
@@ -375,7 +371,7 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
         Works in LOCAL, OFFLINE, and ARCHIVE modes (needs file access).
         Relative ranges anchor to the dataset end on archives.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "incident_correlation", "error": "No server configured"}
         if not _can_access_logs(mcp, target):
@@ -684,8 +680,9 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
         lines.append("## Sources")
         for source in sources:
             condition = source.get("condition", "unknown")
+            labels = ", ".join(str(source[key]) for key in ("mode", "instance_ref", "captured_at") if source.get(key))
             lines.append(
-                f"- **{source.get('server')}** ({source.get('mode')}): {condition}, "
+                f"- **{source.get('server')}** ({labels}): {condition}, "
                 f"evidence {source.get('evidence_status', 'unknown')}"
             )
         lines.append("")

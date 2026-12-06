@@ -288,13 +288,13 @@ def register_config_tools(mcp: DirSrvMCP) -> None:
             pattern: Optional substring filter for attribute names.
                     Examples: "nsslapd-security", "cache", "log"
                     If not specified, returns all attributes.
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Dict with ``config`` mapping attribute names to values,
             ``attribute_count``, and ``mode`` (offline/archive when applicable).
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {
                 "type": "server_configuration",
@@ -453,13 +453,13 @@ def register_config_tools(mcp: DirSrvMCP) -> None:
 
         Args:
             enabled_only: If True, only return enabled plugins. Default True.
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Dict with ``plugins`` list (name, type, enabled, path, version)
             and ``count``.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {
                 "type": "plugin_list",
@@ -527,13 +527,13 @@ def register_config_tools(mcp: DirSrvMCP) -> None:
         Args:
             backend: Specific backend name (e.g., 'userroot').
                     If not specified, returns all backends.
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Dict with ``backends`` list, each containing name, suffix,
             config attributes, index_count, and replication status.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {
                 "type": "backend_configuration",

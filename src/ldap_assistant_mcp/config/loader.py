@@ -43,6 +43,7 @@ class ServerListConfig:
                 "base_dn": s.base_dn,
                 "auth_method": s.auth_method.value,
                 "provider_type": s.provider_type,
+                **s.investigation_metadata(),
             }
             if s.bind_password_env:
                 server_dict["bind_password_env"] = s.bind_password_env
@@ -89,7 +90,10 @@ class ServerListConfig:
         """
         servers: List[LDAPServerConfig] = []
         seen_names: Dict[str, int] = {}
-        for index, server_data in enumerate(data.get("servers", [])):
+        entries = data.get("servers", [])
+        for index, server_data in enumerate(entries):
+            if len(entries) > 1 and "name" not in server_data:
+                raise ValueError(f"Inventory entry #{index + 1} requires a unique source name.")
             server = _server_config_from_dict(server_data, base_dir=base_dir)
             if server.name in seen_names:
                 raise ValueError(
@@ -305,6 +309,8 @@ _KNOWN_SERVER_KEYS = frozenset(
         "config_path",
         "logs_path",
         "instance_name",
+        "instance_ref",
+        "captured_at",
     }
 )
 
@@ -324,6 +330,9 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
             ldap_url schemes, or ldap_url/use_ssl conflicts.
         KeyError: If neither hostname nor ldap_url is provided (non-archive).
     """
+    name = data.get("name", "default")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Server name must be a nonempty alias")
     unknown_keys = set(data) - _KNOWN_SERVER_KEYS
     if unknown_keys:
         raise ValueError(
@@ -360,7 +369,7 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
     if use_ssl is not None:
         use_ssl = _coerce_bool(use_ssl, field="use_ssl")
 
-    server_label = data.get("name", hostname or data.get("ldap_url", "?"))
+    server_label = name
 
     # The URL is authoritative for the transport: unknown
     # schemes and use_ssl/hostname/port values that contradict the URL are
@@ -368,6 +377,8 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
     url_value = data.get("ldap_url")
     if url_value:
         parsed = urlparse(str(url_value))
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("ldap_url must not contain credentials. Configure bind credentials separately.")
         scheme = (parsed.scheme or "").lower()
         if scheme not in _SUPPORTED_URL_SCHEMES:
             raise ValueError(
@@ -483,7 +494,7 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
         logger.warning(
             "Server '%s' has is_local=true but no serverid. "
             "Local features (log access, filesystem checks) will not work.",
-            data.get("name", hostname),
+            name,
         )
 
     # Validate: if use_ldapi is True, is_local and serverid are required
@@ -491,7 +502,7 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
         logger.warning(
             "Server '%s' has use_ldapi=true but is_local or serverid is not set. "
             "LDAPI requires is_local=true and serverid to be configured.",
-            data.get("name", hostname),
+            name,
         )
 
     # Resolve the bind password from exactly one source:
@@ -501,14 +512,14 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
     bind_password_env = data.get("bind_password_env")
     bind_password_file = _expand_path(data.get("bind_password_file"), base_dir)
     bind_password = resolve_bind_password(
-        label=data.get("name", hostname),
+        label=name,
         bind_password=data.get("bind_password"),
         bind_password_env=bind_password_env,
         bind_password_file=bind_password_file,
     )
 
     return LDAPServerConfig(
-        name=data.get("name", hostname),
+        name=name,
         hostname=hostname,
         port=port,
         use_ssl=ssl_bool,
@@ -530,6 +541,8 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
         config_path=config_path_override,
         logs_path=logs_path_override,
         instance_name=instance_name,
+        instance_ref=data.get("instance_ref"),
+        captured_at=data.get("captured_at"),
     )
 
 def _expand_path(path: Optional[str], base_dir: Optional[str] = None) -> Optional[str]:

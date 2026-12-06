@@ -7,8 +7,11 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Type
 
+from fastmcp.exceptions import ToolError
+
 from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
 from ldap_assistant_mcp.core import (
+    InvalidBoolean,
     LDAPAssistantMCP,
     LDAPServerConfig,
     __version__,
@@ -74,7 +77,11 @@ def create_server(
 
     init_kwargs.setdefault("include_env_fallback", include_env_fallback)
 
-    return definition.cls(**init_kwargs)  # type: ignore[call-arg]
+    try:
+        return definition.cls(**init_kwargs)  # type: ignore[call-arg]
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+        # FastMCP can display exceptions raised by its configured factory.
+        raise RuntimeError(_config_error_hint(exc)) from None
 
 
 def _resolve_provider(
@@ -154,7 +161,7 @@ def _build_dirsrv(config_path: Optional[str]) -> DirSrvMCP:
     return DirSrvMCP(config_path=config_path)
 
 
-def _doctor_report(mcp: DirSrvMCP, *, connect: bool) -> Dict[str, Any]:
+def _doctor_report(mcp: DirSrvMCP, *, connect: bool, server_names: Optional[List[str]] = None) -> Dict[str, Any]:
     """Build the doctor report dict (no hostnames, DNs, or secrets)."""
     from ldap_assistant_mcp.dirsrv_mcp.tools.capabilities import (
         _probe_reachability,
@@ -165,7 +172,8 @@ def _doctor_report(mcp: DirSrvMCP, *, connect: bool) -> Dict[str, Any]:
 
     servers: List[Dict[str, Any]] = []
     problems: List[str] = []
-    for config in mcp.server_configs.values():
+    for name in mcp.select_servers(server_names, active=connect):
+        config = mcp.server_configs[name]
         state, code, detail = evaluate_server_config(config)
         entry: Dict[str, Any] = {
             "name": config.name,
@@ -200,7 +208,7 @@ def _doctor_report(mcp: DirSrvMCP, *, connect: bool) -> Dict[str, Any]:
             "privacy_mode": mcp.privacy_enabled,
             "debug": mcp.debug_enabled,
         },
-        "server_count": len(mcp.server_configs),
+        "server_count": len(servers),
         "tool_count": len(registered_tools(mcp)),
         "reachability_checked": connect,
         "servers": servers,
@@ -251,7 +259,19 @@ def _emit_doctor(report: Dict[str, Any], as_json: bool) -> None:
         print("problems: none")
 
 
-def _cmd_doctor(config_path: Optional[str], *, as_json: bool, connect: bool) -> int:
+def _config_error_hint(exc: Exception) -> str:
+    """Describe inventory failures without echoing configuration or paths."""
+    cause = exc.__cause__ or exc
+    if isinstance(cause, InvalidBoolean):
+        return f"Invalid configuration. Set {cause.field} to true or false."
+    if isinstance(cause, json.JSONDecodeError):
+        return f"Invalid inventory JSON at line {cause.lineno}, column {cause.colno}."
+    if isinstance(cause, OSError):
+        return "Cannot read configuration. Check inventory and password-file permissions."
+    return "Invalid configuration. Check inventory fields, LDAP URL settings and password sources."
+
+
+def _cmd_doctor(config_path: Optional[str], *, as_json: bool, connect: bool, server_names: Optional[List[str]] = None) -> int:
     """Exit codes: 0 healthy, 1 config error, 2 degraded."""
     try:
         mcp = _build_dirsrv(config_path)
@@ -259,12 +279,18 @@ def _cmd_doctor(config_path: Optional[str], *, as_json: bool, connect: bool) -> 
         report = {
             "type": "doctor_report",
             "status": "config_error",
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": _config_error_hint(exc),
             "versions": _versions(),
         }
         _emit_doctor(report, as_json)
         return 1
-    report = _doctor_report(mcp, connect=connect)
+    try:
+        report = _doctor_report(mcp, connect=connect, server_names=server_names)
+    except ToolError:
+        report = {"type": "doctor_report", "status": "config_error", "versions": _versions(),
+                  "error": "Select valid inventory aliases with --server before probing a multi-source inventory."}
+        _emit_doctor(report, as_json)
+        return 1
     _emit_doctor(report, as_json)
     return 0 if report["status"] == "healthy" else 2
 
@@ -292,7 +318,7 @@ def _cmd_support_bundle(config_path: Optional[str], output: str) -> int:
         mcp = _build_dirsrv(config_path)
     except Exception as exc:
         print(
-            f"support-bundle: config error: {type(exc).__name__}: {exc}",
+            f"support-bundle: {_config_error_hint(exc)}",
             file=sys.stderr,
         )
         return 1
@@ -383,7 +409,7 @@ def _cmd_check_config(config_path: Optional[str]) -> int:
         config = load_config(config_file=config_path)
     except Exception as exc:
         print(
-            f"Configuration INVALID: {type(exc).__name__}: {exc}", file=sys.stderr
+            f"Configuration INVALID: {_config_error_hint(exc)}", file=sys.stderr
         )
         return 1
     names = ", ".join(server.name for server in config.servers)
@@ -420,7 +446,7 @@ def _cmd_list_tools(config_path: Optional[str]) -> int:
     try:
         mcp = _build_dirsrv(config_path)
     except Exception as exc:
-        print(f"config error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(_config_error_hint(exc), file=sys.stderr)
         return 1
     tools = sorted(registered_tools(mcp), key=lambda tool: tool.name)
     for tool in tools:
@@ -484,6 +510,7 @@ def _run_cli(args: List[str]) -> int:
             "2 degraded."
         ),
     )
+    doctor_p.add_argument("--server", action="append", dest="server_names", help="Select an inventory alias (repeatable)")
     doctor_p.add_argument("--config", metavar="PATH", default=argparse.SUPPRESS)
     doctor_p.add_argument(
         "--json", action="store_true", dest="as_json", help="Emit JSON instead of text"
@@ -533,7 +560,7 @@ def _run_cli(args: List[str]) -> int:
         return 2 if report['data_quality'] == 'incomplete' else 0
 
     if ns.command == "doctor":
-        return _cmd_doctor(ns.config, as_json=ns.as_json, connect=ns.connect)
+        return _cmd_doctor(ns.config, as_json=ns.as_json, connect=ns.connect, server_names=ns.server_names)
     if ns.command == "support-bundle":
         return _cmd_support_bundle(ns.config, ns.output)
     if ns.check_config:
@@ -555,8 +582,12 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     args = list(sys.argv[1:]) if argv is None else list(argv)
     if not args:
-        server = create_server()
-        server.run()
+        try:
+            server = create_server()
+        except (OSError, ValueError, RuntimeError):
+            print("MCP startup failed. Check the configured provider and inventory.", file=sys.stderr)
+            raise SystemExit(1) from None
+        server.run(transport="stdio")
         return
     raise SystemExit(_run_cli(args))
 

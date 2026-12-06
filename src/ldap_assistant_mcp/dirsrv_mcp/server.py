@@ -15,9 +15,12 @@ from ldap_assistant_mcp.config.loader import load_config
 from ldap_assistant_mcp.dirsrv_mcp.connection import (
     ConnectionManager,
     LiveServerRequired,
+    UnknownServer,
     require_live_server,
 )
-from ldap_assistant_mcp.dirsrv_mcp.middleware import LoggingMiddleware, ResponseSizeMiddleware, TimeoutMiddleware
+from ldap_assistant_mcp.dirsrv_mcp.middleware import (
+    LoggingMiddleware, ResponseSizeMiddleware, SourceAttributionMiddleware, TimeoutMiddleware,
+)
 from ldap_assistant_mcp.dirsrv_mcp.tools import (
     register_archive_tools,
     register_capability_tools,
@@ -63,7 +66,8 @@ Servers run in one of three modes — call `list_servers` first to see them:
 Tools that need a live connection fail with a LiveServerRequired error on
 offline/archive servers; pick the analyze_*/validate_*/compare_dse_* tools there.
 
-Start investigations with `first_look` (multi-server health overview), then
+Use archive aliases for historical questions. Select a live alias only when a
+current-state observation is requested. Pass selected aliases to `first_look`, then
 drill down with the specialized tools. `server_health` probes only this MCP
 service, not the directory.
 
@@ -166,6 +170,7 @@ class DirSrvMCP(LDAPAssistantMCP):
                 tool_timeouts=tool_timeouts,
             ),
             ResponseSizeMiddleware(),
+            SourceAttributionMiddleware(self),
         ]
         if self._mcp_settings.metrics_enabled:
             from ldap_assistant_mcp.metrics.collector import Collector
@@ -265,7 +270,6 @@ class DirSrvMCP(LDAPAssistantMCP):
                 # would silently discard every configured server and boot with
                 # only the env-fallback default (invisible on stdio transport),
                 # so fail loudly with the path and the underlying error.
-                self.logger.error("Failed to load server configuration (%s)", type(exc).__name__)
                 raise RuntimeError(
                     f"Failed to load LDAP server configuration from "
                     f"'{explicit_config}': {type(exc).__name__}: {exc}"
@@ -300,7 +304,7 @@ class DirSrvMCP(LDAPAssistantMCP):
                         "- ARCHIVE = SOS report or extracted tarball\n"
                         "Call `list_servers` to see which mode each server is in.\n\n"
                         "**Start Here — Health & Diagnostics:** [LIVE, OFFLINE, ARCHIVE]\n"
-                        "- first_look: Comprehensive health overview across ALL servers (start here).\n"
+                        "- first_look: Health overview for selected server_names from list_servers.\n"
                         "- run_healthcheck: Deep lint checks (dseldif, config, backends, tls, etc.).\n"
                         "- list_healthchecks / list_healthcheck_errors: Discover available checks and error codes.\n"
                         "- server_health: Probe this MCP service only (config/mode flags) — NOT directory health.\n\n"
@@ -415,7 +419,7 @@ class DirSrvMCP(LDAPAssistantMCP):
                     content=(
                         "I'll perform a comprehensive daily health check covering all critical areas:\n\n"
                         "**1. Overall Health Assessment**\n"
-                        "I'll use `first_look` to get a complete health overview including:\n"
+                        "I'll select the relevant aliases from `list_servers` and use `first_look` to get a complete health overview including:\n"
                         "- Server connectivity\n"
                         "- Connection/thread utilization\n"
                         "- Replication status\n"
@@ -447,7 +451,7 @@ class DirSrvMCP(LDAPAssistantMCP):
                     content=(
                         "I'll help troubleshoot connectivity issues. Let me check several areas:\n\n"
                         "**Step 1: Basic connectivity check**\n"
-                        "I'll use `first_look` to verify server accessibility and basic health.\n\n"
+                        "I'll select the relevant aliases from `list_servers` and use `first_look` to verify server accessibility and basic health.\n\n"
                         "**Step 2: Connection capacity analysis**\n"
                         "I'll use `get_connection_statistics` to check:\n"
                         "- Current connection count vs. limits\n"
@@ -511,7 +515,7 @@ class DirSrvMCP(LDAPAssistantMCP):
                         "I'll run a bounded case intake — collect the minimum facts that "
                         "change what we do next, select a route, and stop (no deep diagnosis yet).\n\n"
                         "**Step 1: What evidence do we have?**\n"
-                        "I'll call `list_servers` and `collect_case_snapshot` to establish the "
+                        "I'll call `list_servers`, select the relevant aliases, and pass them to `collect_case_snapshot` to establish the "
                         "available modes (live/offline/archive) and evidence coverage — the "
                         "snapshot records every probe that failed, so we know what we CANNOT see.\n\n"
                         "**Step 2: Consequential intake facts**\n"
@@ -620,9 +624,9 @@ class DirSrvMCP(LDAPAssistantMCP):
             is re-raised as ResourceError so mask_error_details does not hide
             the explanation from the client.
             """
-            target = getattr(self, "default_server", None)
-            if not target:
-                raise ResourceError("No LDAP server configured")
+            if len(self.server_configs) != 1:
+                raise ResourceError("Select an alias from list_servers and read ldap://{server_name}/config.")
+            target = self.select_server(None)
             try:
                 self.require_live(target, f"{uri} resource")
             except LiveServerRequired as exc:
@@ -737,12 +741,32 @@ class DirSrvMCP(LDAPAssistantMCP):
         register_case_tools(self)
         register_capability_tools(self)
 
+    def select_server(self, server_name: Optional[str]) -> str:
+        """Resolve one diagnostic target before any connection is opened."""
+        if server_name is None:
+            if len(self.server_configs) != 1:
+                raise ToolError("Select a server_name from list_servers.")
+            return next(iter(self.server_configs))
+        if server_name not in self.server_configs:
+            raise UnknownServer(server_name, available=list(self.server_configs))
+        return server_name
+
+    def select_servers(self, names: Optional[List[str]], *, active: bool = True) -> List[str]:
+        """Validate the entire scope before probing its first member."""
+        if names is None:
+            if active and len(self.server_configs) > 1 and any(
+                not (s.is_archive or s.is_offline) for s in self.server_configs.values()
+            ):
+                raise ToolError("Select explicit server names from list_servers before contacting live LDAP.")
+            return list(self.server_configs)
+        if not names:
+            raise ToolError("Select at least one server name from list_servers.")
+        return list(dict.fromkeys(self.select_server(name) for name in names))
+
     @contextmanager
     def _connection(self, server_name: Optional[str] = None) -> Iterator[Tuple[str, Any]]:
         """Yield ``(server_name, ds)`` and close the connection on exit."""
-        target = server_name or getattr(self, "default_server", None)
-        if not target:
-            raise ToolError("No LDAP server configured")
+        target = self.select_server(server_name)
         ds = self.connection_manager.connect(target)
         try:
             yield target, ds
@@ -764,42 +788,24 @@ class DirSrvMCP(LDAPAssistantMCP):
         require_live_server(self.connection_manager, server_name, feature)
 
     def describe_servers(self) -> List[Dict[str, Any]]:
-        """Return a list of server descriptions (sanitized in privacy mode).
+        """Describe available sources without exposing connection or filesystem details.
 
         Server names are never sanitized — they are user-chosen config
         labels and must remain stable so that LLM clients can pass them
         back to subsequent tool calls.  Do not put private information
         in server names.
         """
-        descriptions = super().describe_servers()
-
-        if not self.privacy_enabled:
-            return descriptions
-
-        # Sanitize sensitive information when privacy is enabled.
-        # Server names are intentionally kept as-is (see docstring).
-        sanitized = []
-        for desc in descriptions:
-            sanitized_desc = {
-                "name": desc.get("name"),
-                "hostname": self._sanitizer.sanitize_hostname(desc.get("hostname")),
-                "port": "[port]",
-                "use_ssl": desc.get("use_ssl"),
-                "base_dn": self._sanitizer.sanitize_suffix(desc.get("base_dn")),
-                "auth_method": desc.get("auth_method"),
-                "provider_type": desc.get("provider_type"),
-                "is_default": desc.get("is_default"),
-                "is_local": desc.get("is_local"),
-                "mode": desc.get("mode"),
+        rows = []
+        for config in self.server_configs.values():
+            row = {
+                "name": config.name,
+                "mode": "archive" if config.is_archive else "offline" if config.is_offline else "live",
+                "is_local": config.is_local,
+                "is_archive": config.is_archive,
+                "is_offline": config.is_offline,
+                "is_default": len(self.server_configs) == 1,
+                "provider_type": config.provider_type,
+                **config.investigation_metadata(),
             }
-            if desc.get("is_local") and desc.get("serverid"):
-                sanitized_desc["serverid"] = "[serverid]"
-                sanitized_desc["use_ldapi"] = desc.get("use_ldapi")
-            if desc.get("is_offline"):
-                sanitized_desc["is_offline"] = True
-            if desc.get("is_archive"):
-                sanitized_desc["is_archive"] = True
-                if desc.get("archive_path"):
-                    sanitized_desc["archive_path"] = "[archive_path]"
-            sanitized.append(sanitized_desc)
-        return sanitized
+            rows.append(row)
+        return rows

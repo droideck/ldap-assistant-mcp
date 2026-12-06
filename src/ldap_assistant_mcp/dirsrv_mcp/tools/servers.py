@@ -26,7 +26,7 @@ def register_server_tools(mcp: "DirSrvMCP") -> None:
 
         Returns:
             Dictionary with server count and per-server details including
-            name, mode, provider_type, and connection info.
+            name, mode, provider_type, and operator-supplied instance_ref and captured_at when known.
         """
         servers = mcp.describe_servers()
         return {

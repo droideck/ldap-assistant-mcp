@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional
 
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
+from fastmcp.tools import ToolResult
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,72 @@ class TimeoutMiddleware(Middleware):
                 "Narrow the query (smaller limit, tighter filter, single "
                 "server) before retrying. [LAMCP-TIMEOUT-001]"
             )
+
+
+class SourceAttributionMiddleware(Middleware):
+    """Attach configured aliases to diagnostic observations after privacy filtering."""
+
+    def __init__(self, server):
+        self.server = server
+
+    async def on_call_tool(self, context, call_next):
+        from ldap_assistant_mcp.dirsrv_mcp.tools.capabilities import server_mode
+
+        result = await call_next(context)
+        data = result.structured_content
+        if not isinstance(data, dict) or data.get("type") == "slow_search_report":
+            return result
+
+        names = data.get("selected_servers")
+        if names is None and "servers_checked" in data and "servers_failed" in data:
+            names = [*data["servers_checked"], *data["servers_failed"]]
+        if names is None:
+            names = [data.get(key) for key in ("server", "server1", "server2")]
+        sources = {}
+        for name in names:
+            if isinstance(name, str) and name in self.server.server_configs:
+                config = self.server.server_configs[name]
+                sources[name] = {"mode": server_mode(config), **config.investigation_metadata()}
+        if not sources:
+            return result
+
+        data = {**data, "source_inventory": sources}
+        for index, finding in enumerate(data.get("findings", [])):
+            if not isinstance(finding, dict):
+                continue
+            name = finding.get("server")
+            finding["source_names"] = [name] if name in sources else list(sources)
+            # JSON Pointers resolve within this already sanitized response.
+            # Failed probes describe an evidence gap and have no sample to cite.
+            ref = None
+            metadata = finding.get("metadata") or {}
+            suffix = metadata.get("suffix")
+            if "error" in data or name in data.get("servers_failed", []):
+                finding["evidence_ref"] = None
+                continue
+            if name in data.get("detailed_metrics", {}):
+                token = name.replace("~", "~0").replace("/", "~1")
+                ref = f"/detailed_metrics/{token}"
+            elif suffix is not None and suffix in data.get("suffixes", {}):
+                roles = data["suffixes"][suffix]
+                finding["source_names"] = [
+                    alias for alias in sources
+                    if any(alias in roles.get(role, []) for role in ("suppliers", "hubs", "consumers"))
+                ]
+                token = suffix.replace("~", "~0").replace("/", "~1")
+                ref = f"/suffixes/{token}"
+            elif metadata:
+                ref = f"/findings/{index}/metadata"
+            finding["evidence_ref"] = ref
+        if data.get("type") == "index_list" and "backends" in data:
+            data["evidence_refs"] = ["/backends"]
+        if "differences" in data:
+            data["evidence_refs"] = [
+                "/" + key for key in ("differences", "only_in_server1", "only_in_server2",
+                                      "only_on_server1", "only_on_server2", "matching_count")
+                if key in data
+            ]
+        return ToolResult(structured_content=data, meta=result.meta, is_error=result.is_error)
 
 
 class ResponseSizeMiddleware(Middleware):

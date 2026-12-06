@@ -54,9 +54,9 @@ def local_dirsrv_server(local_server_config) -> DirSrvMCP:
 
 
 @pytest.fixture
-def local_multiserver_config():
+def local_multiserver_config(integration_inventory):
     """Load local multi-server configuration from tests-local-servers.json."""
-    config_path = os.environ.get("LDAP_SERVERS_CONFIG")
+    config_path = integration_inventory
     if config_path and os.path.exists(config_path):
         return load_config(config_file=config_path)
     return None
@@ -492,6 +492,24 @@ class TestLocalHealthCheckIntegration:
 
 class TestMixedLocalRemoteConfig:
     """Test configurations with both local and remote servers."""
+
+    @pytest.mark.live
+    @pytest.mark.skipif(os.environ.get("LDAP_TEST_MIXED_LOCAL") != "1", reason="requires the mixed-container CI job")
+    async def test_both_configured_instances_are_reachable(self, local_multiserver_config):
+        from fastmcp import Client
+
+        assert local_multiserver_config is not None
+        server = DirSrvMCP(servers=local_multiserver_config.servers, include_env_fallback=False)
+        async with Client(server) as client:
+            result = await client.call_tool("service_readiness", {
+                "check_reachability": True,
+                "server_names": ["local-server", "remote-server"],
+            })
+        assert result.data["status"] == "ready"
+        assert {(row["name"], row["mode"], row["state"]) for row in result.data["checks"]["servers"]} == {
+            ("local-server", "local_live", "reachable"),
+            ("remote-server", "remote_live", "reachable"),
+        }
 
     def test_mixed_config_from_dict(self):
         """Should handle mixed local and remote servers in same config."""

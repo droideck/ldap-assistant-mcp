@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from fastmcp import Client
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.live]
 
 
 # Multi-server configuration tests
@@ -42,7 +42,7 @@ async def test_multiserver_server_count(dirsrv_multiserver, test_server_names):
 async def test_first_look_checks_all_servers(dirsrv_multiserver, test_server_names):
     """Test that first_look() checks all configured servers."""
     async with Client(dirsrv_multiserver) as client:
-        result = await client.call_tool("first_look", {})
+        result = await client.call_tool("first_look", {"server_names": test_server_names})
         data = result.data
 
         assert data["type"] == "first_look", "Response type should be 'first_look'"
@@ -54,7 +54,7 @@ async def test_first_look_checks_all_servers(dirsrv_multiserver, test_server_nam
 async def test_first_look_reports_all_servers_checked(dirsrv_multiserver, test_server_names):
     """Test that first_look() reports all servers as checked."""
     async with Client(dirsrv_multiserver) as client:
-        result = await client.call_tool("first_look", {})
+        result = await client.call_tool("first_look", {"server_names": test_server_names})
         data = result.data
 
         servers_checked = data.get("servers_checked", [])
@@ -68,7 +68,7 @@ async def test_first_look_reports_all_servers_checked(dirsrv_multiserver, test_s
 async def test_first_look_returns_findings_for_each_server(dirsrv_multiserver, test_server_names):
     """Test that first_look() returns findings from each server."""
     async with Client(dirsrv_multiserver) as client:
-        result = await client.call_tool("first_look", {})
+        result = await client.call_tool("first_look", {"server_names": test_server_names})
         data = result.data
 
         findings = data.get("findings", [])
@@ -85,10 +85,10 @@ async def test_first_look_returns_findings_for_each_server(dirsrv_multiserver, t
             )
 
 
-async def test_first_look_no_servers_failed(dirsrv_multiserver):
+async def test_first_look_no_servers_failed(dirsrv_multiserver, test_server_names):
     """Test that first_look() reports no failed servers when all are healthy."""
     async with Client(dirsrv_multiserver) as client:
-        result = await client.call_tool("first_look", {})
+        result = await client.call_tool("first_look", {"server_names": test_server_names})
         data = result.data
 
         servers_failed = data.get("servers_failed", [])
@@ -200,14 +200,11 @@ async def test_ldap_search_on_specific_server(dirsrv_multiserver, test_server_na
 # Default server behavior
 
 
-async def test_tool_uses_default_server_when_not_specified(dirsrv_multiserver):
-    """Test that tools use the default server when server_name is not provided."""
+async def test_multiserver_requires_explicit_alias(dirsrv_multiserver):
     async with Client(dirsrv_multiserver) as client:
-        result = await client.call_tool("list_all_users", {"limit": 10})
-        data = result.data
-
-        assert "server" in data, "Response should include server name"
-        assert data["server"] is not None, "Server should not be None"
+        result = await client.call_tool("list_all_users", {"limit": 10}, raise_on_error=False)
+        assert result.is_error
+        assert "list_servers" in result.content[0].text
 
 
 # Helper functions

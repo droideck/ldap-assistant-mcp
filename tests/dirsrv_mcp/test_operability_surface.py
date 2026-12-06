@@ -347,6 +347,7 @@ class TestDoctorCLI:
                     {
                         "name": "prod",
                         "hostname": "secret-doctor-host.internal.example",
+                        "use_ssl": True,
                         "bind_dn": "cn=admin,dc=corp,dc=internal",
                         "bind_password_env": "TEST_DOCTOR_BIND_PW",
                     }
@@ -376,6 +377,78 @@ CANARY_HOSTNAME = "secret-host.internal.example"
 CANARY_BIND_DN = "cn=admin,dc=corp,dc=internal"
 
 
+@pytest.mark.parametrize("args", [
+    ["doctor", "--json"], ["support-bundle", "--output", "unused"],
+    ["--check-config"], ["--list-tools"],
+])
+def test_invalid_inventory_never_echoes_url_credentials(args, tmp_path, capsys):
+    cfg = _write_config(tmp_path, {"servers": [{
+        "name": "fixture", "ldap_url": f"ldaps://user:{CANARY_PASSWORD}@{CANARY_HOSTNAME}",
+        "use_ssl": False,
+    }]})
+    with pytest.raises(SystemExit) as stopped:
+        main([*args, "--config", str(cfg)])
+    assert stopped.value.code == 1
+    out, err = capsys.readouterr()
+    assert "config" in (out + err).lower()
+    for private in (CANARY_PASSWORD, CANARY_HOSTNAME, str(cfg)):
+        assert private not in out + err
+
+
+def test_fastmcp_factory_rejects_credentials_in_url(tmp_path):
+    import traceback
+    from ldap_assistant_mcp.main import create_server
+
+    cfg = _write_config(tmp_path, {"servers": [{
+        "name": "fixture", "ldap_url": f"ldaps://user:{CANARY_PASSWORD}@{CANARY_HOSTNAME}",
+    }]})
+    with pytest.raises(RuntimeError) as failure:
+        create_server(config_path=str(cfg))
+    diagnostic = "".join(traceback.format_exception(failure.value))
+    for private in (CANARY_PASSWORD, CANARY_HOSTNAME, str(cfg)):
+        assert private not in diagnostic
+
+
+def test_passive_doctor_refuses_unusable_plaintext(tmp_path, capsys):
+    cfg = _write_config(tmp_path, {"servers": [{
+        "name": "fixture", "hostname": CANARY_HOSTNAME, "bind_password": CANARY_PASSWORD,
+    }]}, mode=0o600)
+    with patch("ldap_assistant_mcp.dirsrv_mcp.connection.ConnectionManager.connect") as connect:
+        with pytest.raises(SystemExit) as stopped:
+            main(["doctor", "--json", "--config", str(cfg)])
+        connect.assert_not_called()
+    assert stopped.value.code == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["servers"][0]["config_state"] == "invalid"
+    assert "ldaps" in report["servers"][0]["detail"]
+
+
+@pytest.mark.parametrize("overrides", [{"use_ldapi": True}, {"use_ldapi": True, "is_local": True}])
+def test_incomplete_ldapi_configuration_cannot_bind(overrides):
+    from ldap_assistant_mcp.dirsrv_mcp.connection import ConnectionManager
+    from ldap_assistant_mcp.dirsrv_mcp.tools.capabilities import evaluate_server_config
+
+    config = LDAPServerConfig(name="fixture", hostname="directory.example.test", **overrides)
+    manager = ConnectionManager()
+    manager.add_server(config)
+    with patch("ldap_assistant_mcp.dirsrv_mcp.connection.DirSrv") as allocate:
+        with pytest.raises(ToolError, match="serverid"):
+            manager.connect(config.name)
+        allocate.assert_not_called()
+    assert evaluate_server_config(config)[0] == "invalid"
+
+
+def test_ipv6_loopback_inventory_allows_plaintext():
+    from ldap_assistant_mcp.config.loader import ServerListConfig
+    from ldap_assistant_mcp.dirsrv_mcp.tools.capabilities import evaluate_server_config
+
+    config, = ServerListConfig.from_dict({"servers": [{
+        "name": "loopback", "ldap_url": "ldap://[::1]:389", "bind_password": CANARY_PASSWORD,
+    }]}).servers
+    assert config.ldap_url == "ldap://[::1]:389"
+    assert evaluate_server_config(config)[0] == "valid"
+
+
 class TestSupportBundleCLI:
     def test_bundle_is_0600_and_leak_free(self, tmp_path, capsys):
         cfg = _write_config(
@@ -384,6 +457,7 @@ class TestSupportBundleCLI:
                 "servers": [
                     {
                         "name": "prod-1",
+                        "use_ssl": True,
                         "hostname": CANARY_HOSTNAME,
                         "bind_dn": CANARY_BIND_DN,
                         "bind_password": CANARY_PASSWORD,
@@ -409,7 +483,7 @@ class TestSupportBundleCLI:
         bundle = json.loads(text)
         assert bundle["type"] == "support_bundle"
         assert bundle["config_fingerprint"]["servers"][0]["name"] == "prod-1"
-        assert bundle["config_fingerprint"]["servers"][0]["transport"] == "ldap"
+        assert bundle["config_fingerprint"]["servers"][0]["transport"] == "ldaps"
         assert bundle["versions"]["ldap_assistant_mcp"] == __version__
         assert bundle["doctor"]["servers"][0]["credential_source"] == "inline"
 
@@ -427,7 +501,7 @@ class TestSupportBundleCLI:
         # the forbidden-content scan must refuse to write the bundle.
         cfg = _write_config(
             tmp_path,
-            {"servers": [{"hostname": CANARY_HOSTNAME, "bind_password_env": "X"}]},
+            {"servers": [{"name": CANARY_HOSTNAME, "hostname": CANARY_HOSTNAME, "bind_password_env": "X"}]},
         )
         out = tmp_path / "bundle.json"
         env = {"LDAP_SERVERS_CONFIG": "", "X": "pw"}

@@ -18,6 +18,18 @@ from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
 from ldap_assistant_mcp.core import LDAPAuthMethod, LDAPServerConfig
 
 
+@pytest.fixture(scope="session")
+def integration_inventory():
+    """Capture the runner's inventory for tests that explicitly request it."""
+    return os.environ.get("LDAP_SERVERS_CONFIG")
+
+
+@pytest.fixture(autouse=True)
+def isolate_inventory(monkeypatch, integration_inventory):
+    # Synthetic and single-server fixtures must not merge the CI inventory.
+    monkeypatch.delenv("LDAP_SERVERS_CONFIG", raising=False)
+
+
 @pytest.fixture
 def mock_env():
     """Ensure the LDAP connection environment variables are always defined.
@@ -59,13 +71,13 @@ def dirsrv_server(server_config) -> DirSrvMCP:
 
 
 @pytest.fixture
-def multiserver_config(mock_env):
+def multiserver_config(mock_env, integration_inventory):
     """Load multi-server configuration from tests-servers.json or environment.
 
     Returns None if no multi-server config is available.
     Depends on mock_env to ensure LDAP_MCP_EXPOSE_SENSITIVE_DATA is set.
     """
-    config_path = os.environ.get("LDAP_SERVERS_CONFIG")
+    config_path = integration_inventory
     if config_path and os.path.exists(config_path):
         return load_config(config_file=config_path)
     return None

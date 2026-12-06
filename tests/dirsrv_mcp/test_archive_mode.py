@@ -990,8 +990,7 @@ class TestDescribeServersArchive:
         desc = descriptions[0]
         assert desc["mode"] == "archive"
         assert desc["is_archive"] is True
-        # archive_path should be sanitized
-        assert desc.get("archive_path") == "[archive_path]"
+        assert "archive_path" not in desc
 
 
 # Tool guards for archive servers

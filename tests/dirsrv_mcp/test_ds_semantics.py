@@ -233,6 +233,52 @@ def _supplier_replica_mock(suffix="dc=example,dc=com", agmts=()):
     return replica
 
 
+@pytest.mark.parametrize("name", ["get_replication_status", "check_replication_lag", "get_agreement_status"])
+@pytest.mark.parametrize("readable", [True, False])
+def test_replica_read_failure_differs_from_empty_agreements(dirsrv_server, name, readable):
+    from ldap_assistant_mcp.dirsrv_mcp.tools.capabilities import registered_tools
+
+    replica = _supplier_replica_mock(agmts=[])
+    replica.get_ruv.return_value.format_ruv.return_value = {"ruvs": ["fixture"]}
+    replica.get_tombstone_count.return_value = 0
+    if not readable:
+        replica.get_suffix.side_effect = PermissionError("synthetic inaccessible suffix")
+    tools = {tool.name: tool.fn for tool in registered_tools(dirsrv_server)}
+    with patch.object(replication, "Replicas") as replicas, patch.object(dirsrv_server.connection_manager, "connect"):
+        replicas.return_value.list.return_value = [replica]
+        data = tools[name]()
+    if readable:
+        assert data.get("evidence_status", "complete") == "complete"
+    else:
+        assert data["evidence_status"] == "unavailable"
+        assert data["summary"].startswith("UNKNOWN")
+
+
+def test_selected_supplier_does_not_probe_consumer(two_supplier_mcp):
+    from ldap_assistant_mcp.dirsrv_mcp.tools.capabilities import registered_tools
+
+    agmt = _lag_agmt_mock()
+    replica = _supplier_replica_mock(agmts=[agmt])
+    replica.get_rid.return_value = "1"
+    replica.get_ruv.return_value.format_ruv.return_value = {"ruvs": []}
+    replica.get_suffix.return_value = SUFFIX
+    tools = {t.name: t.fn for t in registered_tools(two_supplier_mcp)}
+    with patch.object(replication, "Replicas") as replicas, patch.object(two_supplier_mcp.connection_manager, "connect"):
+        replicas.return_value.list.return_value = [replica]
+        for name in ("check_replication_lag", "get_agreement_status", "get_replication_status"):
+            data = tools[name](server_name="s1")
+            agmt.get_agmt_status.assert_not_called()
+            assert data["evidence_status"] == "partial"
+            assert not data["summary"].startswith("HEALTHY")
+
+        lint = MagicMock(return_value=[])
+        targets = {"replication": {"checks": {"agmts_status": lint}}}
+        with patch("ldap_assistant_mcp.dirsrv_mcp.tools.health._list_check_targets", return_value=targets):
+            data = tools["run_healthcheck"](server_name="s1", checks=["replication:agmts_status"])
+        lint.assert_not_called()
+        assert data["evidence_status"] == "unavailable"
+
+
 class TestLagCatchingUpNotInSync:
     async def _run(self, server, replicas_list, args=None):
         replicas = MagicMock()
@@ -300,8 +346,7 @@ class TestLagCatchingUpNotInSync:
         assert data["summary"].startswith("UNKNOWN")
         assert "supplier credentials" in data["summary"]
 
-    async def test_generic_failure_still_counts_as_error(self, dirsrv_server):
-        """Non-credential failures keep the existing error-labelled path."""
+    async def test_unreadable_consumer_status_is_unknown(self, dirsrv_server):
         data = await self._run(
             dirsrv_server,
             [
@@ -310,9 +355,10 @@ class TestLagCatchingUpNotInSync:
                 )
             ],
         )
-        assert data["error_count"] == 1
-        assert data["unknown_count"] == 0
-        assert data["summary"].startswith("CRITICAL")
+        assert data["error_count"] == 0
+        assert data["unknown_count"] == 1
+        assert data["summary"].startswith("UNKNOWN")
+        assert data["failed_reads"] == ["consumer agreement status"]
 
     async def test_shape_compatibility(self, dirsrv_server):
         data = await self._run(
@@ -408,7 +454,7 @@ class TestTopologyEdgeAnalysis:
         with patch.object(server.connection_manager, "connect", side_effect=connect), \
              patch.object(replication, "Replicas", side_effect=replicas_factory):
             async with Client(server) as client:
-                result = await client.call_tool("get_replication_topology", {})
+                result = await client.call_tool("get_replication_topology", {"server_names": list(replicas_by_server)})
                 return result.data
 
     async def test_two_suppliers_without_edges_are_flagged(self, two_supplier_mcp):

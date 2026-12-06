@@ -50,7 +50,8 @@ def tool_identity(name):
 
 
 def operating_mode(server, name, arguments):
-    if name in SERVICE_TOOLS:
+    active_readiness = name == 'service_readiness' and arguments.get('check_reachability')
+    if name in SERVICE_TOOLS and not active_readiness:
         return 'service'
     targets = []
     for field in ('server_name', 'server1', 'server2'):
@@ -60,10 +61,12 @@ def operating_mode(server, name, arguments):
     names = arguments.get('server_names')
     if isinstance(names, list):
         targets.extend(n for n in names if isinstance(n, str))
-    if not targets:
-        if name in ALL_SERVERS:
+    if not targets and names != []:
+        passive = name == 'list_servers' or (name == 'get_capabilities' and not arguments.get('check_reachability'))
+        can_default = all(cfg.is_archive or cfg.is_offline for cfg in server.server_configs.values())
+        if (name in ALL_SERVERS or active_readiness) and (passive or can_default):
             targets = list(server.server_configs)
-        elif name in TOOL_CATEGORY and server.default_server:
+        elif name in TOOL_CATEGORY and len(server.server_configs) == 1:
             targets = [server.default_server]
     modes = set()
     for target in targets:

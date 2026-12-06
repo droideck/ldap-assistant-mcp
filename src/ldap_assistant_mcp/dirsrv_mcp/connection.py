@@ -180,6 +180,19 @@ class ServerConfig:
         )
 
 
+def remote_plaintext_bind(config: Union[LDAPServerConfig, ServerConfig]) -> bool:
+    """Whether the configured SIMPLE bind would transmit a password over remote plaintext LDAP."""
+    return bool(
+        config.auth_method == "simple"
+        and config.bind_password
+        and not config.is_archive
+        and not config.is_offline
+        and not (config.is_local and config.serverid)
+        and config.ldap_url.lower().startswith("ldap://")
+        and not _is_loopback_host(urlparse(config.ldap_url).hostname)
+    )
+
+
 class ConnectionManager:
     """
     Manage connections to multiple 389 Directory Server instances.
@@ -288,11 +301,11 @@ class ConnectionManager:
         # serverid; without one there are no paths to analyze, and falling
         # through would attempt a live bind to a server that is documented
         # as stopped.
-        if config.is_offline and not (config.is_local and config.serverid):
+        if (config.is_offline or config.use_ldapi) and not (config.is_local and config.serverid):
+            mode = "is_offline" if config.is_offline else "use_ldapi"
             raise ToolError(
-                f"Server '{server_name}' has is_offline=true but is missing "
-                "is_local=true and/or serverid. Offline mode requires both — "
-                "the serverid is the instance name (e.g. 'standalone')."
+                f"Server '{server_name}' has {mode}=true and requires "
+                "is_local=true and a serverid (the local instance name)."
             )
 
         # Only 'simple' and 'anonymous' binds are implemented.  The sasl_*
@@ -329,36 +342,15 @@ class ConnectionManager:
         # do local instances (is_local=true + serverid): those bind to the
         # same machine, often via its own FQDN, so no network is crossed —
         # mirroring the is_local exemption of the LDAPS reqcert guard below.
-        if (
-            config.auth_method == "simple"
-            and config.bind_password
-            and not config.use_ldapi
-            and not config.is_offline
-            and not (config.is_local and config.serverid)
-            and config.ldap_url.lower().startswith("ldap://")
-        ):
-            target_host = urlparse(config.ldap_url).hostname
-            if not _is_loopback_host(target_host):
-                # config.allow_insecure_plaintext already carries the
-                # LDAP_ALLOW_INSECURE_PLAINTEXT env default via strict
-                # parsing at load time; the raw env is deliberately NOT
-                # consulted again here so an explicit false in the server
-                # config wins over an ambient env var.
-                if not config.allow_insecure_plaintext:
-                    raise ConnectionFailed(
-                        f"Refusing to connect to server '{server_name}': a simple "
-                        "bind over unencrypted ldap:// to a non-loopback host "
-                        "would send the bind password across the network in "
-                        "cleartext. Try: ldaps:// (TLS), ldapi:// (local Unix "
-                        "socket via use_ldapi=true), or set "
-                        "allow_insecure_plaintext=true in the server config (or "
-                        "LDAP_ALLOW_INSECURE_PLAINTEXT=true) for isolated lab use."
-                    )
-                logger.warning(
-                    "allow_insecure_plaintext is enabled for server '%s': the "
-                    "bind password will cross the network in cleartext",
-                    server_name,
+        if remote_plaintext_bind(config):
+            if not config.allow_insecure_plaintext:
+                raise ConnectionFailed(
+                    f"Refusing to connect to server '{server_name}': a simple bind over unencrypted ldap:// "
+                    "to a non-loopback host would send the password in cleartext. Use ldaps://, ldapi://, "
+                    "or allow_insecure_plaintext=true for isolated lab use."
                 )
+            logger.warning("allow_insecure_plaintext is enabled for server '%s': the bind password "
+                           "will cross the network in cleartext", server_name)
 
         local_info = ""
         if config.is_local:

@@ -15,7 +15,7 @@ from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
 
 
 @pytest.fixture(params=[False, True], ids=["private", "exposed"])
-def sources(request, tmp_path, monkeypatch):
+def sources(request, tmp_path, monkeypatch, config_scope):
     expose = request.param
     monkeypatch.setenv("LDAP_SERVERS_CONFIG", "")
     configs = [LDAPServerConfig(name="live", hostname="localhost", port=389)]
@@ -62,7 +62,7 @@ def sources(request, tmp_path, monkeypatch):
             configs.append(LDAPServerConfig(name=name, hostname="localhost", port=0,
                                            is_local=True, is_offline=True, serverid="test"))
 
-    server = DirSrvMCP(servers=configs, include_env_fallback=False,
+    server = DirSrvMCP(servers=[cfg for cfg in configs if cfg.name in config_scope], include_env_fallback=False,
                        settings=MCPSettings(expose_sensitive_data=expose))
     connect = server.connection_manager.connect
     live = MagicMock()
@@ -81,6 +81,11 @@ def sources(request, tmp_path, monkeypatch):
     with patch("ldap_assistant_mcp.dirsrv_mcp.tools.config.Config", return_value=config), \
          patch("ldap_assistant_mcp.dirsrv_mcp.server.Config", return_value=config):
         yield server, expose
+
+
+@pytest.fixture
+def config_scope():
+    return ("live", "archive", "offline")
 
 
 def client_payload(result):
@@ -116,6 +121,7 @@ async def test_config_tool(sources, source):
         assert filtered["config"] == {} and filtered["attribute_count"] == 0
 
 
+@pytest.mark.parametrize("config_scope", [("live",)])
 @pytest.mark.parametrize("uri", ["config://config-all", "ldap://live/config",
                                  "config://config-attribute/description",
                                  "config://config-attribute/nsslapd-localuser"])
@@ -140,6 +146,7 @@ async def test_config_resource(sources, uri):
         assert ("service-live" in text) is expose
 
 
+@pytest.mark.parametrize("config_scope", [("live",)])
 async def test_single_resource_refuses_credentials_and_preserves_absence(sources):
     server, _ = sources
     async with Client(server) as client:

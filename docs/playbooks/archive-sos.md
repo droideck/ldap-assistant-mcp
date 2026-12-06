@@ -48,6 +48,50 @@ Add an archive entry to `servers.json` (no credentials needed):
 - For a logs-only or unusually laid-out extract, `config_path` and
   `logs_path` can point at the directories explicitly.
 
+## Managed stdio clients
+
+Register the installed wheel's executable once in the shared client configuration.
+Launch a fresh process per case, with a case-specific inventory visible inside that
+case's container. The launcher must supply the inventory path for each launch.
+The paths below illustrate a case-private mount and a shared Python 3.11 environment.
+
+```json
+{
+  "mcpServers": {
+    "ldap": {
+      "command": "/opt/ldap-assistant/bin/ldap-assistant-mcp",
+      "env": {"LDAP_SERVERS_CONFIG": "/case/ldap/servers.json"}
+    }
+  }
+}
+```
+
+Start with archive entries only. Keep reports under separate, immutable names
+for the duration of the case. For example, the inventory can contain:
+
+```json
+{"servers": [
+  {"name": "incident", "is_archive": true, "archive_path": "reports/first.tar.xz",
+   "instance_name": "slapd-userroot", "instance_ref": "a", "captured_at": "2026-11-29T18:00:00Z"},
+  {"name": "followup", "is_archive": true, "archive_path": "reports/second",
+   "instance_name": "slapd-userroot", "instance_ref": "a"}
+]}
+```
+
+Both names and instance references reach the model. Choose neutral labels.
+Assign the same reference only when the engineer has established the relationship.
+Collection time describes the snapshot. Use `inspect_log_coverage` for the time
+span present in its logs. If current-state access is authorized, provision a
+separate read-only live entry with its own alias, verified TLS and a protected
+password file. Restart the case process after updating its inventory.
+
+Call `list_servers`, run `investigate_slow_searches` separately for each archive,
+then call `compare_dse_configs` with both aliases and `section="indexes"`. For a
+requested current observation, pass the live alias explicitly to `list_indexes`.
+For pilot acceptance, repeat from the managed case image in two isolated cases
+and verify each client discovers only its own inventory. The Goose one-report
+recipe uses the separate `serve-archive` profile.
+
 ## Investigate slow searches from the command line
 
 Select the affected instance in the inventory and use the incident times from

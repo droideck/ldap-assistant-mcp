@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 from mcp.types import ToolAnnotations
 
 from ldap_assistant_mcp.core import __version__
-from ldap_assistant_mcp.dirsrv_mcp.connection import UnknownServer
+from ldap_assistant_mcp.dirsrv_mcp.connection import remote_plaintext_bind
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_error_message
 from ldap_assistant_mcp.lib.envelope import (
     CODE_CONNECTION_FAILED,
@@ -163,18 +163,18 @@ def evaluate_server_config(config: Any) -> Tuple[str, Optional[str], Optional[st
             return ("invalid", CODE_INVALID_CONFIG, "archive path does not exist")
         return ("valid", None, None)
 
-    if mode == "offline":
-        if not getattr(config, "serverid", None):
+    use_ldapi = getattr(config, "use_ldapi", False)
+    if mode == "offline" or use_ldapi:
+        if not (config.is_local and config.serverid):
             return (
                 "invalid",
                 CODE_INVALID_CONFIG,
-                "offline mode requires serverid to be set",
+                "offline and LDAPI modes require is_local=true and a serverid",
             )
         return ("valid", None, None)
 
     auth = getattr(config.auth_method, "value", None) or str(config.auth_method)
-    use_ldapi = getattr(config, "use_ldapi", False)
-    if auth not in ("simple", "anonymous") and not use_ldapi:
+    if auth not in ("simple", "anonymous"):
         return (
             "invalid",
             CODE_INVALID_CONFIG,
@@ -186,12 +186,14 @@ def evaluate_server_config(config: Any) -> Tuple[str, Optional[str], Optional[st
         or getattr(config, "bind_password_env", None)
         or getattr(config, "bind_password_file", None)
     )
-    if auth == "simple" and not use_ldapi and not has_password:
+    if auth == "simple" and not has_password:
         return (
             "invalid",
             CODE_INVALID_CONFIG,
             "simple auth is configured but no bind password source is set",
         )
+    if remote_plaintext_bind(config) and not config.allow_insecure_plaintext:
+        return ("invalid", CODE_INVALID_CONFIG, "Remote SIMPLE bind requires ldaps:// or an explicit isolated-lab plaintext override.")
     if not getattr(config, "hostname", None):
         return ("invalid", CODE_INVALID_CONFIG, "no hostname configured")
     return ("valid", None, None)
@@ -277,18 +279,14 @@ def register_capability_tools(mcp: "DirSrvMCP") -> None:
         server to report whether it is actually reachable.
 
         Args:
-            server_name: Limit the report to one server (default: all).
+            server_name: Limit the report to one server. Required for active probes in multi-source live inventories.
             check_reachability: Also probe each server with one bounded
                 connection attempt (default false — configuration only).
         """
-        if server_name is not None and server_name not in mcp.server_configs:
-            raise UnknownServer(server_name, available=list(mcp.server_configs))
-
-        configs = (
-            [mcp.server_configs[server_name]]
-            if server_name
-            else list(mcp.server_configs.values())
+        selected = mcp.select_servers(
+            [server_name] if server_name is not None else None, active=check_reachability
         )
+        configs = [mcp.server_configs[name] for name in selected]
         tools = registered_tools(mcp)
         tool_meta = [(t.name, frozenset(t.tags or ())) for t in tools]
         privacy = mcp.privacy_enabled
@@ -301,6 +299,7 @@ def register_capability_tools(mcp: "DirSrvMCP") -> None:
                 "name": config.name,
                 "mode": mode,
                 "configured": True,
+                **config.investigation_metadata(),
                 "file_access": file_access,
                 "evidence_limitations": list(_MODE_LIMITATIONS[mode]),
             }
@@ -367,7 +366,7 @@ def register_capability_tools(mcp: "DirSrvMCP") -> None:
         }
 
     @mcp.tool(annotations=_RO_OPEN, tags={"capabilities", "health", "live", "offline", "archive"})
-    def service_readiness(check_reachability: bool = False) -> Dict[str, Any]:
+    def service_readiness(check_reachability: bool = False, server_names: Optional[List[str]] = None) -> Dict[str, Any]:
         """Readiness probe: is this MCP service usable right now?
 
         Returns ready, degraded, or not_ready with stable LAMCP-* reason
@@ -400,7 +399,8 @@ def register_capability_tools(mcp: "DirSrvMCP") -> None:
 
         server_states: List[Dict[str, Any]] = []
         degraded = False
-        for config in mcp.server_configs.values():
+        for name in mcp.select_servers(server_names, active=check_reachability):
+            config = mcp.server_configs[name]
             state, code, detail = evaluate_server_config(config)
             record: Dict[str, Any] = {
                 "name": config.name,

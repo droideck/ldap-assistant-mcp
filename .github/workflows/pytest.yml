@@ -53,12 +53,12 @@ jobs:
         run: python -m build
 
       - name: Twine check
-        run: twine check dist/*
+        run: twine check --strict dist/*
 
       - name: Clean-venv install smoke test
         run: |
           python -m venv /tmp/smoke-venv
-          /tmp/smoke-venv/bin/pip install --quiet dist/*.whl
+          /tmp/smoke-venv/bin/pip install --quiet dist/*.whl pytest pytest-asyncio
           cd /tmp
           /tmp/smoke-venv/bin/python -c "
           import ldap_assistant_mcp
@@ -70,6 +70,8 @@ jobs:
           eps[0].load()
           print('console script OK')
           "
+          /tmp/smoke-venv/bin/python -m pytest -o pythonpath= -q \
+            "$GITHUB_WORKSPACE/tests/dirsrv_mcp/test_investigation_inventory.py::test_case_stdio"
 
   # Standard remote connection tests
   test:
@@ -348,7 +350,7 @@ jobs:
       - name: Generate multi-server config
         run: |
           # Create config file in /tmp (since /mcp is read-only)
-          docker exec ds-multi-local bash -c 'cat > /tmp/tests-multi-local-servers.json << EOF
+          docker exec ds-multi-local bash -c 'umask 077; cat > /tmp/tests-multi-local-servers.json << EOF
           {
             "servers": [
               {
@@ -356,7 +358,7 @@ jobs:
                 "ldap_url": "ldap://localhost:3389",
                 "base_dn": "dc=test,dc=com",
                 "bind_dn": "cn=Directory Manager",
-                "bind_password": "TestPassword123",
+                "bind_password_env": "LDAP_BIND_PASSWORD",
                 "provider_type": "389ds",
                 "is_local": true,
                 "serverid": "localhost"
@@ -366,7 +368,8 @@ jobs:
                 "ldap_url": "ldap://ds-multi-remote:3389",
                 "base_dn": "dc=test,dc=com",
                 "bind_dn": "cn=Directory Manager",
-                "bind_password": "TestPassword123",
+                "bind_password_env": "LDAP_BIND_PASSWORD",
+                "allow_insecure_plaintext": true,
                 "provider_type": "389ds",
                 "is_local": false
               }
@@ -387,6 +390,8 @@ jobs:
         run: |
           docker exec \
             -e LDAP_SERVERS_CONFIG=/tmp/tests-multi-local-servers.json \
+            -e LDAP_BIND_PASSWORD=TestPassword123 \
+            -e LDAP_TEST_MIXED_LOCAL=1 \
             -e LDAP_IS_LOCAL="true" \
             -e LDAP_SERVERID="localhost" \
             ds-multi-local bash -c "

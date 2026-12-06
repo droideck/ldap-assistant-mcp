@@ -43,6 +43,17 @@ _BOOL_TRUE_VALUES = {"1", "true", "yes", "on"}
 _BOOL_FALSE_VALUES = {"0", "false", "no", "off"}
 
 
+class InvalidBoolean(ValueError):
+    """Carry the schema field separately from the invalid input value."""
+
+    def __init__(self, field: str, value: Any):
+        self.field = field
+        super().__init__(
+            f"Invalid boolean value for {field}: {value!r}. "
+            "Accepted values: true/false, 1/0, yes/no, on/off."
+        )
+
+
 def parse_strict_bool(value: Any, field: str) -> bool:
     """Parse a boolean configuration value strictly.
 
@@ -62,10 +73,7 @@ def parse_strict_bool(value: Any, field: str) -> bool:
             return True
         if lowered in _BOOL_FALSE_VALUES:
             return False
-    raise ValueError(
-        f"Invalid boolean value for {field}: {value!r}. "
-        "Accepted values: true/false, 1/0, yes/no, on/off."
-    )
+    raise InvalidBoolean(field, value)
 
 
 def env_strict_bool(name: str, default: bool) -> bool:
@@ -446,13 +454,40 @@ class LDAPServerConfig:
     config_path: Optional[str] = None
     logs_path: Optional[str] = None
     instance_name: Optional[str] = None
+    instance_ref: Optional[str] = None
+    captured_at: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        from datetime import datetime
+
+        if self.instance_ref is not None and (
+            not isinstance(self.instance_ref, str) or not self.instance_ref.strip()
+        ):
+            raise ValueError("instance_ref must be a nonempty operator-assigned label")
+        if self.captured_at is not None:
+            if not self.is_archive:
+                raise ValueError("captured_at applies only to archive snapshots")
+            try:
+                value = datetime.fromisoformat(self.captured_at)
+            except (ValueError, TypeError):
+                raise ValueError("captured_at requires an ISO timestamp with UTC offset") from None
+            if value.utcoffset() is None:
+                raise ValueError("captured_at requires a UTC offset")
+
+    def investigation_metadata(self) -> Dict[str, str]:
+        return {key: value for key, value in (
+            ("instance_ref", self.instance_ref), ("captured_at", self.captured_at)
+        ) if value is not None}
 
     @property
     def ldap_url(self) -> str:
         """Return ldap(s) URL for this configuration."""
 
         scheme = "ldaps" if self.use_ssl else "ldap"
-        return f"{scheme}://{self.hostname}:{self.port}"
+        hostname = self.hostname
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        return f"{scheme}://{hostname}:{self.port}"
 
     def as_dict(self) -> Dict[str, Any]:
         """Serialize the configuration to a dict."""
@@ -466,6 +501,7 @@ class LDAPServerConfig:
             "base_dn": self.base_dn,
             "auth_method": self.auth_method.value,
             "provider_type": self.provider_type,
+            **self.investigation_metadata(),
         }
         # Only include tls_verify when it differs from the (safe) default
         if not self.tls_verify:

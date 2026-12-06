@@ -2,11 +2,27 @@
 
 All notable changes to LDAP Assistant MCP will be documented in this file.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-06
 
 Broad hardening pass across diagnostic truthfulness, security and privacy,
 log handling, release safety, and the support-case and operability surfaces.
 Highlights:
+
+### Multi-source investigations
+
+- Inventory entries accept an optional neutral `instance_ref` and archive entries
+  accept an offset-qualified `captured_at`. Discovery returns these labels in both
+  privacy settings. Give every entry in a multi-source inventory a unique name.
+  An unnamed single entry uses the alias `default`. Use the inventory file for connection details.
+- **Migration for multi-source clients:** call `list_servers` first. Pass
+  `server_name` to single-target diagnostics. Pass `server_names` to health,
+  topology, snapshot, or active readiness calls when any configured source is live.
+  Use `get_capabilities(server_name=..., check_reachability=True)` for one active
+  probe, `doctor --connect --server ALIAS` on the CLI, and
+  `ldap://{server_name}/config` for a named configuration resource.
+  In multi-source sessions, replication tools report consumer state as unknown
+  when measuring it would open a second connection with supplier credentials.
+  Single-source defaults and archive-only batch collection remain available.
 
 ### Optional local metrics
 - Disabled-by-default JSONL activity collection for 389 DS tools, with bounded
@@ -17,6 +33,12 @@ Highlights:
   presented as measured engineer effort or time saved.
 
 ### Fixed - trust
+- Pin lib389 to 3.1.3 for this release. Local and mixed-target diagnostics
+  work with that client on the 389 DS 2.4.6 CI image. lib389 3.3.1 requires
+  a newer server configuration layout and fails before the local bind.
+- Replication status, lag, and agreement diagnostics distinguish unreadable
+  evidence from an observed empty result. A failed consumer status read
+  reports unknown lag. An observed replication error still reports critical.
 - Diagnostic summaries (`first_look`, `run_healthcheck`, `get_performance_summary`,
   `list_replication_conflicts`, `analyze_index_configuration`, `validate_configuration`)
   can no longer report healthy/OK/no-conflicts when a required probe failed;
@@ -30,6 +52,9 @@ Highlights:
   psutil/socket data; cumulative counters thresholded as rates per uptime
 
 ### Security & privacy
+- CLI configuration failures omit private inventory values and paths. Supply
+  bind credentials separately from the LDAP URL. Passive readiness checks
+  flag blocked remote plaintext binds and incomplete LDAPI configurations.
 - Credential attribute denial normalizes `;options` and fail-closed matches
   unknown credential-like names in every privacy mode
 - Privacy count oracles closed (bucketed name-search counts, audit DN
@@ -66,7 +91,8 @@ Highlights:
 - `get_capabilities`, `service_liveness`, `service_readiness` tools;
   `doctor` and `support-bundle` CLI commands
 
-### Migration notes (target 0.6.0)
+### Migration notes
+- The stdio server requires FastMCP 3.4.2 or later in the 3.x series. Update existing FastMCP 2.x environments before starting it.
 - Config typos, unknown keys, URL/use_ssl conflicts, and empty explicit
   configs that previously loaded silently now fail startup
 - Remote plaintext SIMPLE binds require `ldaps://`, `ldapi://`, or the
@@ -298,6 +324,7 @@ still change before 1.0.0.
 - **config://config-all** - Returns all cn=config attributes
 - **config://config-attribute/{attribute}** - Returns a single cn=config attribute
 
+[0.6.0]: https://github.com/droideck/ldap-assistant-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/droideck/ldap-assistant-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/droideck/ldap-assistant-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/droideck/ldap-assistant-mcp/compare/v0.2.0...v0.3.0

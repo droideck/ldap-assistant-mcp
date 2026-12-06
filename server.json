@@ -3,7 +3,7 @@
   "name": "io.github.droideck/ldap-assistant-mcp",
   "title": "LDAP Assistant MCP",
   "description": "MCP server for 389 Directory Server health diagnostics, log analysis, and SOS-report investigation",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "websiteUrl": "https://github.com/droideck/ldap-assistant-mcp",
   "repository": {
     "url": "https://github.com/droideck/ldap-assistant-mcp",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "ldap-assistant-mcp",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

@@ -12,7 +12,7 @@ from fastmcp import Client
 
 from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.live]
 
 
 async def test_get_replication_status_returns_valid_structure(dirsrv_server: DirSrvMCP):
@@ -181,7 +181,7 @@ async def test_replication_tools_handle_no_replication_gracefully(dirsrv_server:
 async def test_multiserver_replication_topology(dirsrv_multiserver: DirSrvMCP):
     """Test topology mapping across multiple servers."""
     async with Client(dirsrv_multiserver) as client:
-        result = await client.call_tool("get_replication_topology", {})
+        result = await client.call_tool("get_replication_topology", {"server_names": list(dirsrv_multiserver.server_configs)})
         data = result.data
 
     assert data["type"] == "replication_topology"

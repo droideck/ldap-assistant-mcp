@@ -654,10 +654,10 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
             return format_tool_error(e, mcp, "server_health")
 
     @mcp.tool(annotations=_RO, tags={"health", "live", "offline", "archive"})
-    def first_look() -> Dict[str, Any]:
+    def first_look(server_names: Optional[List[str]] = None) -> Dict[str, Any]:
         """Multi-server health overview — the first tool to call for any directory investigation.
 
-        Scans ALL configured servers (live, offline, and archive) and returns
+        Scans the selected server_names (live, offline, and archive) and returns
         prioritized findings with severity levels and actionable recommendations.
         For live servers: connectivity, connections, threads, replication,
         cache efficiency, disk space, and certificate expiration.
@@ -674,7 +674,7 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
             and per-server ``metrics``. Disk/certificate checks require
             local server access (is_local=True with serverid).
         """
-        server_names = mcp.connection_manager.get_server_names()
+        server_names = mcp.select_servers(server_names)
 
         if not server_names:
             return {
@@ -833,6 +833,9 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
 
                 metrics_summary[srv_name] = srv_summary
 
+        if len(server_names) < len(mcp.server_configs):
+            summary = "Selected servers only: " + summary
+
         result = {
             "type": "first_look",
             "summary": summary,
@@ -843,6 +846,7 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
             "low_count": severity_counts["low"],
             "info_count": severity_counts["info"],
             "findings": findings,
+            "selected_servers": server_names,
             "servers_checked": servers_checked,
             "servers_failed": servers_failed,
             "total_servers": len(server_names),
@@ -885,9 +889,9 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
         Works in all modes: LIVE, OFFLINE, ARCHIVE.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {
                 "type": "healthcheck_list",
@@ -965,13 +969,13 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
                     available checks. Use ``list_healthchecks`` to see available
                     checks. A spec that matches nothing raises an error.
             exclude_checks: Optional list of checks to skip (same format as 'checks').
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Dict with ``summary``, severity counts, ``findings`` list with
             DSLE error codes, ``checks_executed``, and ``checks_skipped``.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {
                 "type": "healthcheck",
@@ -1054,12 +1058,18 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
             raw_results = []
             checks_executed = []
             checks_skipped = []
+            peer_checks_skipped = []
             checks_failed = []
 
             for uid, spec_name, lint_fn in checks_to_run:
                 check_id = f"{uid}:{spec_name}"
                 if check_id in excluded:
                     checks_skipped.append(check_id)
+                    continue
+
+                if len(mcp.server_configs) > 1 and uid == "replication" and _match_check_pattern("agmts_status", spec_name):
+                    checks_skipped.append(check_id)
+                    peer_checks_skipped.append(check_id)
                     continue
 
                 results, check_error, malformed = _run_single_check(check_id, lint_fn)
@@ -1101,7 +1111,7 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
             )
             completed_issues = total_issues - failure_findings
             attempted = len(checks_executed) + len(checks_failed)
-            incomplete = bool(checks_failed or discovery_errors)
+            incomplete = bool(checks_failed or discovery_errors or peer_checks_skipped)
             if severity_counts["critical"] > 0:
                 summary = f"CRITICAL: {severity_counts['critical']} critical issue(s) found"
             elif severity_counts["high"] > 0:
@@ -1112,6 +1122,8 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
                     summary += f" - {len(discovery_errors)} check category(ies) failed discovery"
             elif incomplete:
                 parts = []
+                if peer_checks_skipped:
+                    parts.append("consumer probes require a separate LDAP target")
                 if checks_failed:
                     parts.append(f"{len(checks_failed)} of {attempted} check(s) failed to complete")
                 if discovery_errors:
@@ -1151,6 +1163,7 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
                 "checks_executed": checks_executed,
                 "checks_skipped": checks_skipped,
                 "total_checks_run": len(checks_executed),
+                **({"peer_checks_skipped": peer_checks_skipped} if peer_checks_skipped else {}),
             }
 
             # Add mode info for offline/archive

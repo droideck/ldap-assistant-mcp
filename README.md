@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.droideck/ldap-assistant-mcp -->
 
-[![Version](https://img.shields.io/badge/version-0.5.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.0-blue.svg)](CHANGELOG.md)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 > **Beta** — read-only 389 Directory Server diagnostics, suitable for evaluation and internal troubleshooting. Tool schemas, output formats, and configuration fields may still change before 1.0.0.
@@ -13,7 +13,7 @@
 - *"Summarize this SOS report before I open the case."*
 - *"Replication looks broken between these servers — why?"*
 
-It answers with prioritized findings (severity, impact, remediation) from 42 read-only diagnostic tools built on [lib389](https://pypi.org/project/lib389/), the official 389 DS administration library. **Privacy mode is on by default**: DNs, hostnames, and IPs are redacted before anything reaches the LLM.
+It answers with prioritized findings (severity, impact, remediation) from 50 read-only diagnostic tools built on [lib389](https://pypi.org/project/lib389/), the official 389 DS administration library. **Privacy mode is on by default**: DNs, hostnames, and IPs are redacted before anything reaches the LLM.
 
 **Supported provider: 389 Directory Server.** (OpenLDAP provider code exists experimentally behind an opt-in flag, with no privacy guarantees, and is not part of the support contract — see [Environment Variables](#environment-variable-reference).)
 
@@ -197,7 +197,7 @@ When privacy mode is enabled (default):
 
 ## Tools by group
 
-42 read-only tools — full reference with parameters in [TOOLS.md](src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md).
+50 read-only tools — full reference with parameters in [TOOLS.md](src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md).
 
 | Group | Tools | Highlights |
 |-------|-------|-----------|
@@ -285,4 +285,4 @@ No LDAP server to test against? The [Development Guide](docs/DEVELOPMENT.md) spi
 - [Official MCP Registry](https://registry.modelcontextprotocol.io) — listed as `io.github.droideck/ldap-assistant-mcp`
 - [Model Context Protocol](https://modelcontextprotocol.io/introduction)
 - [389 Directory Server](https://www.port389.org/docs/389ds/documentation.html)
-- [FastMCP 2.0](https://gofastmcp.com)
+- [FastMCP 3](https://gofastmcp.com)

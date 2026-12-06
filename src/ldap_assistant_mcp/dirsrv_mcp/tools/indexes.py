@@ -528,13 +528,13 @@ def register_index_tools(mcp: DirSrvMCP) -> None:
         Args:
             backend: Specific backend (e.g., 'userroot').
                     If not specified, lists indexes for all backends.
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Per-backend index list with types, system/user flags, and
             VLV index definitions.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {
                 "type": "index_list",
@@ -693,13 +693,13 @@ def register_index_tools(mcp: DirSrvMCP) -> None:
         Args:
             backend: Specific backend to analyze (e.g., 'userroot').
                     If not specified, analyzes all backends.
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Missing/incomplete indexes with basis and risk metadata,
             best-practice findings, and example dsconf remediation commands.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {
                 "type": "index_analysis",
@@ -1040,13 +1040,13 @@ def register_index_tools(mcp: DirSrvMCP) -> None:
             time_range: How far back to analyze: "1h", "6h", "24h", "7d".
                        Default "1h".
             limit: Maximum unique patterns to return. Default 50.
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Unindexed search patterns with frequency, recommended indexes,
             estimated impact, and dsconf remediation commands.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {
                 "type": "unindexed_searches",

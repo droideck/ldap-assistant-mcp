@@ -59,7 +59,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
     def list_all_users(
         limit: Annotated[int, Field(ge=1, le=10000, description="Max entries to return")] = 50,
         cursor: Annotated[Optional[str], Field(description="Opaque pagination cursor from a previous page's next_cursor")] = None,
-        server_name: Annotated[Optional[str], Field(description="Target server name (default: the default server)")] = None,
+        server_name: Annotated[Optional[str], Field(description="Target alias from list_servers (optional for a single source)")] = None,
     ) -> Dict[str, Any]:
         """List all user accounts regardless of status, with computed lock/active status per user.
 
@@ -75,7 +75,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
             Dict with ``items`` (user records with attrs + computed_status),
             ``total_returned``, ``limit_applied``, ``has_more``, ``next_cursor``.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"list_all_users")
         offset = decode_cursor(cursor)
         with mcp._connection(target) as (name, ds):
@@ -103,7 +103,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
     def search_users_by_name(
         name: Annotated[str, Field(min_length=1, description="Name to search for; matched as substring unless it contains '*', which is honored as an LDAP wildcard")],
         limit: Annotated[int, Field(ge=1, le=10000, description="Max entries to return")] = 50,
-        server_name: Annotated[Optional[str], Field(description="Target server name (default: the default server)")] = None,
+        server_name: Annotated[Optional[str], Field(description="Target alias from list_servers (optional for a single source)")] = None,
     ) -> Dict[str, Any]:
         """Search users by name substring or '*' wildcard across uid, cn, givenName, sn, displayName, and mail.
 
@@ -114,7 +114,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
         Returns:
             Dict with ``items``, ``filter_used``, ``total_returned``, ``limit_applied``.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"search_users_by_name")
         name = _normalize_search_term(name, "name")
         with mcp._connection(target) as (srv, ds):
@@ -162,7 +162,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
     @mcp.tool(annotations=_RO, tags={"users", "live"})
     def get_user_details(
         username: Annotated[str, Field(min_length=1, description="The user's uid (RDN value), e.g. 'jdoe' — not a full DN")],
-        server_name: Annotated[Optional[str], Field(description="Target server name (default: the default server)")] = None,
+        server_name: Annotated[Optional[str], Field(description="Target alias from list_servers (optional for a single source)")] = None,
     ) -> Dict[str, Any]:
         """Get full attributes plus computed lock/expiry status for one user, looked up by uid.
 
@@ -177,7 +177,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
         if mcp.privacy_enabled:
             return create_privacy_error("get_user_details")
 
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"get_user_details")
         with mcp._connection(target) as (srv, ds):
             base_dn = mcp._get_base_dn(srv)
@@ -189,7 +189,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
     @mcp.tool(annotations=_RO, tags={"users", "live"})
     def list_active_users(
         limit: Annotated[int, Field(ge=1, le=10000, description="Max entries to return")] = 50,
-        server_name: Annotated[Optional[str], Field(description="Target server name (default: the default server)")] = None,
+        server_name: Annotated[Optional[str], Field(description="Target alias from list_servers (optional for a single source)")] = None,
     ) -> Dict[str, Any]:
         """List only users whose computed account status is active (not locked or inactivity-expired).
 
@@ -200,7 +200,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
         Returns:
             Dict with ``items``, ``active_users_found``, ``limit_applied``.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"list_active_users")
         with mcp._connection(target) as (srv, ds):
             base_dn = mcp._get_base_dn(srv)
@@ -232,7 +232,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
     @mcp.tool(annotations=_RO, tags={"users", "live"})
     def list_locked_users(
         limit: Annotated[int, Field(ge=1, le=10000, description="Max entries to return")] = 50,
-        server_name: Annotated[Optional[str], Field(description="Target server name (default: the default server)")] = None,
+        server_name: Annotated[Optional[str], Field(description="Target alias from list_servers (optional for a single source)")] = None,
     ) -> Dict[str, Any]:
         """List users whose accounts are locked, whether directly or indirectly (account policy / inactivity).
 
@@ -244,7 +244,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
             Dict with ``items`` (including lock reason in computed_status),
             ``locked_users_found``, ``limit_applied``.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"list_locked_users")
         with mcp._connection(target) as (srv, ds):
             base_dn = mcp._get_base_dn(srv)
@@ -278,7 +278,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
         attribute: Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9-]*$", description="LDAP attribute name (letters, digits, hyphens; must start with a letter), e.g. 'departmentNumber' or 'mail'")],
         value: Annotated[str, Field(min_length=1, description="Value to match; matched as substring unless it contains '*', which is honored as an LDAP wildcard")],
         limit: Annotated[int, Field(ge=1, le=10000, description="Max entries to return")] = 50,
-        server_name: Annotated[Optional[str], Field(description="Target server name (default: the default server)")] = None,
+        server_name: Annotated[Optional[str], Field(description="Target alias from list_servers (optional for a single source)")] = None,
     ) -> Dict[str, Any]:
         """Search users by any single attribute=value match (e.g. departmentNumber, title, mail domain).
 
@@ -295,7 +295,7 @@ def register_user_tools(mcp: DirSrvMCP) -> None:
         if mcp.privacy_enabled:
             return create_privacy_error("search_users_by_attribute")
 
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"search_users_by_attribute")
         value = _normalize_search_term(value, "value")
         with mcp._connection(target) as (srv, ds):

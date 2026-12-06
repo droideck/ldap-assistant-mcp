@@ -712,13 +712,13 @@ def register_archive_tools(mcp: "DirSrvMCP") -> None:
         offline instance. OFFLINE and ARCHIVE only.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Source type, instance name, DS version, available data inventory,
             configuration summary, and SOS healthcheck results (if present).
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "archive_analysis", "error": "No server configured"}
 
@@ -764,13 +764,13 @@ def register_archive_tools(mcp: "DirSrvMCP") -> None:
         cannot run full lib389 lint. OFFLINE and ARCHIVE only.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Findings in the same format as run_healthcheck, with severity,
             descriptions, and remediation steps.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "configuration_validation", "error": "No server configured"}
 

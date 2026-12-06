@@ -110,13 +110,13 @@ def register_monitoring_tools(mcp: DirSrvMCP) -> None:
         Args:
             backend: Specific backend name (e.g., 'userroot') to monitor.
             suffix: Alternative to backend — specify the suffix instead.
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             All monitor attributes as key-value pairs.  In privacy mode,
             only safe diagnostic/numeric keys are included.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"run_monitor")
         with mcp._connection(target) as (srv, ds):
             try:

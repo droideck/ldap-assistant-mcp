@@ -29,7 +29,7 @@ def register_group_tools(mcp: DirSrvMCP) -> None:
     def list_all_groups(
         limit: Annotated[int, Field(ge=1, le=10000, description="Max entries to return")] = 50,
         cursor: Annotated[Optional[str], Field(description="Opaque pagination cursor from a previous page's next_cursor")] = None,
-        server_name: Annotated[Optional[str], Field(description="Target server name (default: the default server)")] = None,
+        server_name: Annotated[Optional[str], Field(description="Target alias from list_servers (optional for a single source)")] = None,
     ) -> Dict[str, Any]:
         """List directory groups with their full attributes, including membership (member/uniqueMember).
 
@@ -44,7 +44,7 @@ def register_group_tools(mcp: DirSrvMCP) -> None:
             Dict with ``items`` (group entries with DN and attrs),
             ``total_returned``, ``limit_applied``, ``has_more``, ``next_cursor``.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"list_all_groups")
         offset = decode_cursor(cursor)
         with mcp._connection(target) as (srv, ds):

@@ -1710,7 +1710,7 @@ def archive_slow_searches(manager, server_name: str, start: str, end: str) -> Di
     except (OverflowError, ValueError):
         return {**scope, "error_code": CODE_INVALID_INPUT,
                 "error": "Supply ordered ISO start and end timestamps, each with a UTC offset or Z."}
-    scope.update(start=start.strip(), end=end.strip())
+    scope.update(start=start.strip(), end=end.strip(), mode="archive")
     try:
         ds = manager.connect(server_name)
     except AmbiguousArchiveError as exc:
@@ -1748,7 +1748,8 @@ def archive_slow_searches(manager, server_name: str, start: str, end: str) -> Di
     if gaps and not search["timed"]:
         status = "unavailable"
     return {**scope, "evidence_status": status, "gaps": gaps, "threshold_seconds": SLOW_SECONDS,
-            "finding": search_finding(search), "results": results, "sources": timing["sources"]}
+            "finding": search_finding(search), "evidence_ref": "/results/search" if search["timed"] else None,
+            "results": results, "sources": timing["sources"]}
 
 
 def register_slow_search_tool(mcp: "DirSrvMCP") -> None:
@@ -1786,7 +1787,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         Works with live local servers, offline instances, and archive sources.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
             operation: Filter by operation type (SRCH, MOD, ADD, DEL, BIND, etc.).
             result_code: Filter by LDAP result code (e.g. 0 for success, 32 for not found).
             time_range: Time range filter. Supports:
@@ -1804,7 +1805,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         if mcp.privacy_enabled:
             return create_privacy_error("parse_access_log")
 
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "access_log", "error": "No server configured"}
 
@@ -1859,7 +1860,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         Reads the current error log only — rotated logs are not scanned.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
             severity: Filter by severity level (INFO, WARNING, ERR, CRIT, EMERG).
             component: Filter by component name (e.g. "replication", "backend").
             time_range: Time range filter (same format as parse_access_log).
@@ -1872,7 +1873,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         if mcp.privacy_enabled:
             return create_privacy_error("parse_error_log")
 
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "error_log", "error": "No server configured"}
 
@@ -1929,7 +1930,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         Set include_archived_logs=True to also scan rotated logs.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
             operation: Filter by change type (modify, add, delete, modrdn).
             bind_dn: Filter by the DN that performed the change.
             target_dn: Filter by the target DN that was changed.
@@ -1942,7 +1943,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         if mcp.privacy_enabled:
             return create_privacy_error("parse_audit_log")
 
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "audit_log", "error": "No server configured"}
 
@@ -2003,7 +2004,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         use ``parse_access_log`` (requires expose_sensitive_data).
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
             operation: Filter by operation type (SRCH, MOD, ADD, DEL, BIND, etc.).
             result_code: Filter by LDAP result code (e.g. 0 for success, 32 for not found).
             time_range: Time range filter. Supports:
@@ -2025,7 +2026,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
                 "in privacy mode. Set LDAP_MCP_EXPOSE_SENSITIVE_DATA=true to enable."
             )
 
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "access_log_analysis", "error": "No server configured"}
 
@@ -2082,7 +2083,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         use ``parse_error_log`` (requires expose_sensitive_data).
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
             severity: Filter by severity level (INFO, WARNING, ERR, CRIT, EMERG).
             component: Filter by component name (e.g. "replication", "backend").
             time_range: Time range filter (same format as analyze_access_log).
@@ -2098,7 +2099,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
                 "in privacy mode. Set LDAP_MCP_EXPOSE_SENSITIVE_DATA=true to enable."
             )
 
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "error_log_analysis", "error": "No server configured"}
 
@@ -2156,7 +2157,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
         use ``parse_audit_log`` (requires expose_sensitive_data).
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
             operation: Filter by change type (modify, add, delete, modrdn).
             bind_dn: Filter by the DN that performed the change.
             target_dn: Filter by the target DN that was changed.
@@ -2175,7 +2176,7 @@ def register_log_tools(mcp: "DirSrvMCP") -> None:
                 "Set LDAP_MCP_EXPOSE_SENSITIVE_DATA=true to enable DN filters."
             )
 
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return {"type": "audit_log_analysis", "error": "No server configured"}
 

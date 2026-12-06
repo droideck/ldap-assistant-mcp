@@ -229,13 +229,13 @@ def register_performance_tools(mcp: DirSrvMCP) -> None:
         Args:
             backend: Specific backend to analyze (e.g., 'userroot').
                     If not specified, analyzes all backends.
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Cache analysis with entry/DN/DB cache hit ratios, utilization
             percentages, health assessments, and tuning recommendations.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return _sanitize_performance_result(mcp, {
                 "type": "cache_statistics",
@@ -454,13 +454,13 @@ def register_performance_tools(mcp: DirSrvMCP) -> None:
         requires local server access.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Connection counts, FD utilization, connection state breakdown
             (local only), and tuning recommendations.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return _sanitize_performance_result(mcp, {
                 "type": "connection_statistics",
@@ -627,13 +627,13 @@ def register_performance_tools(mcp: DirSrvMCP) -> None:
         identify bind errors, or track data transfer volumes.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Operation breakdown by type (search, bind, modify, add, delete),
             entries sent, bytes transferred, and bind method distribution.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return _sanitize_performance_result(mcp, {
                 "type": "operation_statistics",
@@ -839,7 +839,7 @@ def register_performance_tools(mcp: DirSrvMCP) -> None:
         connections hitting max-threads limits.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Current worker thread count from cn=monitor (reported as both
@@ -851,7 +851,7 @@ def register_performance_tools(mcp: DirSrvMCP) -> None:
             utilization assessment, and tuning recommendations. The process
             thread count (``active_threads``) requires local server access.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return _sanitize_performance_result(mcp, {
                 "type": "thread_statistics",
@@ -1004,14 +1004,14 @@ def register_performance_tools(mcp: DirSrvMCP) -> None:
         Remote servers only report uptime from cn=monitor.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Memory (RSS, VMS, swap), CPU utilization, disk space per
             partition, and server uptime. Local-only metrics show as
             unavailable for remote servers.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return _sanitize_performance_result(mcp, {
                 "type": "resource_utilization",
@@ -1242,13 +1242,13 @@ def register_performance_tools(mcp: DirSrvMCP) -> None:
         tools (``get_cache_statistics``, etc.) to drill into specific areas.
 
         Args:
-            server_name: Target server name. Uses default if not specified.
+            server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
             Overall health status, key metrics from each category,
             prioritized findings, and top recommendations.
         """
-        target = server_name or mcp.default_server
+        target = mcp.select_server(server_name)
         if not target:
             return _sanitize_performance_result(mcp, {
                 "type": "performance_summary",

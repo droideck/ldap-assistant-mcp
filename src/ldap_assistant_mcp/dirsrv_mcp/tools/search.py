@@ -32,7 +32,7 @@ def register_search_tools(mcp: DirSrvMCP) -> None:
         attributes: Annotated[Optional[str], Field(description="Comma-separated attribute list; '*' = all user attributes, '+' = operational attributes; omit for all")] = None,
         attrs_only: Annotated[bool, Field(description="Return attribute names only, without values")] = False,
         limit: Annotated[int, Field(ge=1, le=1000, description="Max entries to return (hard cap 1000)")] = 100,
-        server_name: Annotated[Optional[str], Field(description="Target server name (default: the default server)")] = None,
+        server_name: Annotated[Optional[str], Field(description="Target alias from list_servers (optional for a single source)")] = None,
     ) -> Dict[str, Any]:
         """Run an arbitrary LDAP search (any base DN, scope, and filter) when no specialized tool fits.
 
@@ -52,7 +52,7 @@ def register_search_tools(mcp: DirSrvMCP) -> None:
         # Disabled in privacy mode - can retrieve any data
         if mcp.privacy_enabled:
             return create_privacy_error("ldap_search")
-        target = str(server_name) if server_name is not None else mcp.default_server
+        target = mcp.select_server(server_name)
         mcp.require_live(target,"ldap_search")
         with mcp._connection(target) as (srv, ds):
             try:

@@ -132,6 +132,13 @@ def main() -> int:
         errors.append(f"uv.lock unreadable: {exc}")
 
     try:
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        badge = re.search(r"badge/version-([0-9.]+)-", readme)
+        findings.append(("README version badge", badge.group(1) if badge else None))
+    except OSError as exc:
+        errors.append(f"README unreadable: {exc}")
+
+    try:
         findings.extend(read_server_json_versions())
     except (OSError, json.JSONDecodeError) as exc:
         errors.append(f"server.json unreadable: {exc}")

@@ -4,10 +4,10 @@
 
 | Version      | Supported          |
 | ------------ | ------------------ |
-| 0.5.x (beta) | :white_check_mark: |
-| < 0.5        | :x:                |
+| 0.6.x (beta) | :white_check_mark: |
+| < 0.6        | :x:                |
 
-Only the latest 0.5.x release receives security fixes. The project is in beta —
+Only the latest 0.6.x release receives security fixes. The project is in beta —
 there is no long-term support branch.
 
 ## Reporting a Vulnerability
