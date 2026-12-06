@@ -190,9 +190,10 @@ MINIMAL_ERROR_LOG = """\
 def rich_archive_dir(tmp_path):
     """Create an archive with rich dse.ldif including backends and plugins."""
     inst = "slapd-testinst"
+    report = tmp_path / "archive1"
 
     # Config
-    config_dir = tmp_path / "etc" / "dirsrv" / inst
+    config_dir = report / "etc" / "dirsrv" / inst
     config_dir.mkdir(parents=True)
     (config_dir / "dse.ldif").write_text(RICH_DSE_LDIF)
     schema_dir = config_dir / "schema"
@@ -200,12 +201,12 @@ def rich_archive_dir(tmp_path):
     (schema_dir / "99user.ldif").write_text("# custom schema\n")
 
     # Logs
-    logs_dir = tmp_path / "var" / "log" / "dirsrv" / inst
+    logs_dir = report / "var" / "log" / "dirsrv" / inst
     logs_dir.mkdir(parents=True)
     (logs_dir / "access").write_text(MINIMAL_ACCESS_LOG)
     (logs_dir / "errors").write_text(MINIMAL_ERROR_LOG)
 
-    return tmp_path
+    return report
 
 
 @pytest.fixture

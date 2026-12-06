@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import tarfile
 from unittest.mock import patch
 
 import pytest
 
 from ldap_assistant_mcp.config.loader import ServerListConfig, _server_config_from_dict
 from ldap_assistant_mcp.dirsrv_mcp.archive.loader import (
+    AmbiguousArchiveError,
     detect_archive_layout,
 )
 from ldap_assistant_mcp.dirsrv_mcp.archive.stub import ArchiveDirSrv, ArchivePaths
@@ -204,6 +206,21 @@ class TestDetectArchiveLayout:
         (tmp_path / "some_file.txt").write_text("not relevant")
         with pytest.raises(FileNotFoundError, match="No dse.ldif found"):
             detect_archive_layout(archive_path=str(tmp_path))
+
+    def test_root_and_nested_reports_require_explicit_path(self, sos_report_dir, tmp_path_factory):
+        nested = sos_report_dir / "sosreport-second"
+        config = nested / "etc" / "dirsrv" / "slapd-second"
+        config.mkdir(parents=True)
+        (config / "dse.ldif").write_text(MINIMAL_DSE_LDIF)
+        for selector in (None, "slapd-localhost", "slapd-second"):
+            with pytest.raises(AmbiguousArchiveError):
+                detect_archive_layout(archive_path=str(sos_report_dir), instance_name=selector)
+        assert detect_archive_layout(archive_path=str(nested)).instance_name == "slapd-second"
+        wrapped = tmp_path_factory.mktemp("attachments") / "combined.tar"
+        with tarfile.open(wrapped, "w") as tar:
+            tar.add(sos_report_dir, arcname="sosreport-first")
+        with pytest.raises(AmbiguousArchiveError):
+            detect_archive_layout(archive_path=str(wrapped))
 
     def test_nonexistent_path_raises(self):
         """Should raise for nonexistent archive_path."""

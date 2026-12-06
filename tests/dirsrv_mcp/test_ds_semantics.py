@@ -32,6 +32,8 @@ import ldap
 import pytest
 from fastmcp import Client
 from lib389._constants import ReplicaRole
+from lib389.agreement import Agreement
+from lib389.properties import AGMT_UPDATE_STATUS, AGMT_UPDATE_STATUS_JSON
 
 import ldap_assistant_mcp.dirsrv_mcp.tools.health as health
 import ldap_assistant_mcp.dirsrv_mcp.tools.indexes as indexes
@@ -279,6 +281,41 @@ def test_selected_supplier_does_not_probe_consumer(two_supplier_mcp):
         assert data["evidence_status"] == "unavailable"
 
 
+@pytest.mark.parametrize(("update", "legacy", "critical"), [
+    ({"state": "red", "message": "Cannot contact LDAP server"}, None, True),
+    (None, "Error (81) update failed - LDAP error: Server down", True),
+    (None, "Error (3) Can't acquire busy replica", False),
+    ({"state": "green", "message": "Update succeeded"}, None, False),
+])
+async def test_supplier_state_with_unqueried_consumer(dirsrv_server, update, legacy, critical):
+    archive = LDAPServerConfig(name="report", hostname="localhost", is_archive=True)
+    server = DirSrvMCP(servers=[*dirsrv_server.server_configs.values(), archive], include_env_fallback=False)
+    supplier = dirsrv_server.default_server
+    agmt = _lag_agmt_mock()
+    get_attr = agmt.get_attr_val_utf8.side_effect
+    attrs = {AGMT_UPDATE_STATUS_JSON: json.dumps(update) if update else None, AGMT_UPDATE_STATUS: legacy}
+    agmt.get_attr_val_utf8.side_effect = lambda key: attrs.get(key, get_attr(key))
+    replica = _supplier_replica_mock(agmts=[agmt])
+    replica.get_rid.return_value = "1"
+    replica.get_ruv.return_value.format_ruv.return_value = {"ruvs": []}
+    replica.get_tombstone_count.return_value = 0
+    with patch.object(server.connection_manager, "connect") as connect, patch.object(replication, "Replicas") as replicas:
+        replicas.return_value.list.return_value = [replica]
+        async with Client(server) as client:
+            for tool in ("get_agreement_status", "get_replication_status", "check_replication_lag"):
+                data = (await client.call_tool(tool, {"server_name": supplier})).data
+                assert data["evidence_status"] == "partial"
+                assert any(f["severity"] == "critical" for f in data["findings"]) == critical
+                if tool == "get_agreement_status":
+                    assert data["error_count"] == int(critical)
+                    assert data["agreements"][0]["status"]["msg"] == "Unknown"
+                if tool == "check_replication_lag":
+                    assert data["lag_data"][0]["lag_status"] == ("error" if critical else "unknown")
+        assert all(call.args == (supplier,) for call in connect.call_args_list)
+    agmt.get_agmt_status.assert_not_called()
+    agmt.get_consumer_maxcsn.assert_not_called()
+
+
 class TestLagCatchingUpNotInSync:
     async def _run(self, server, replicas_list, args=None):
         replicas = MagicMock()
@@ -300,6 +337,25 @@ class TestLagCatchingUpNotInSync:
         assert not data["summary"].startswith("HEALTHY")
         assert "catching up" in data["summary"]
         assert data["lag_data"][0]["lag_status"] == "syncing"
+
+    @pytest.mark.parametrize("consumer", [ldap.INVALID_CREDENTIALS(), "Unavailable"])
+    async def test_lib389_missing_consumer_csn_is_unknown(self, dirsrv_server, consumer):
+        agmt = _lag_agmt_mock()
+        agmt.get_agmt_maxcsn.return_value = IN_SYNC_STATUS["agmt_maxcsn"]
+        agmt.get_attr_val_utf8_l.side_effect = lambda key: (
+            json.dumps({"state": "green", "message": "Last update succeeded"})
+            if key == AGMT_UPDATE_STATUS_JSON else None
+        )
+        if isinstance(consumer, Exception):
+            agmt.get_consumer_maxcsn.side_effect = consumer
+        else:
+            agmt.get_consumer_maxcsn.return_value = consumer
+        agmt.get_agmt_status.side_effect = lambda **kwargs: Agreement.get_agmt_status(agmt, **kwargs)
+        data = await self._run(dirsrv_server, [_supplier_replica_mock(agmts=[agmt])])
+        assert data["unknown_count"] == 1 and data["lagging_count"] == 0
+        assert data["summary"].startswith("UNKNOWN")
+        assert data["lag_data"][0]["lag_status"] == "unknown"
+        agmt.get_consumer_maxcsn.assert_called_once()
 
     async def test_mixed_states_summary_separates_counts(self, dirsrv_server):
         data = await self._run(
@@ -476,6 +532,26 @@ class TestTopologyEdgeAnalysis:
         assert any("Supplier Without Inbound Supplier Agreement" in t for t in titles)
         assert data["summary"].startswith("ISSUES DETECTED")
 
+    async def test_archive_does_not_change_live_scope(self, two_supplier_mcp):
+        archive = LDAPServerConfig(name="report", hostname="host1", port=3891, is_archive=True)
+        mixed = DirSrvMCP(servers=[*two_supplier_mcp.server_configs.values(), archive], include_env_fallback=False)
+        replicas = {name: [_topo_replica_mock(SUFFIX)] for name in ("s1", "s2")}
+        expected = await self._run(two_supplier_mcp, replicas)
+        data = await self._run(mixed, replicas)
+        assert data["summary"] == expected["summary"]
+        assert data["findings"] == expected["findings"]
+        assert data["suffixes"][SUFFIX]["analysis_status"] == "complete"
+
+    async def test_configured_peer_outside_selection_is_resolved_without_query(self, two_supplier_mcp):
+        data = await self._run(two_supplier_mcp, {"s1": [_topo_replica_mock(SUFFIX, agmts=[
+            _topo_agmt_mock("to-s2", "host2", "3892"),
+        ])]})
+        assert data["servers_checked"] == ["s1"] and data["servers_failed"] == []
+        assert data["evidence_status"] == "partial" and "HEALTHY" not in data["summary"]
+        assert data["findings"] == []
+        suffix = data["suffixes"][SUFFIX]
+        assert suffix["analysis_status"] == "partial" and suffix["edges"][0]["target_server"] == "s2"
+
     async def test_proper_mesh_reports_healthy(self, two_supplier_mcp):
         """Positive control: a full supplier mesh yields no edge findings."""
         data = await self._run(
@@ -512,6 +588,9 @@ class TestTopologyEdgeAnalysis:
         )
         assert data["agreement_errors"]
         assert data["agreement_errors"][0]["server"] == "s1"
+        failure = next(f for f in data["findings"] if f.get("server") == "s1")
+        assert failure["source_names"] == ["s1"]
+        assert failure["evidence_ref"] is None
         suffix_data = data["suffixes"][SUFFIX]
         assert suffix_data["analysis_status"] == "unknown"
         titles = [f["title"] for f in data["findings"]]
@@ -520,6 +599,26 @@ class TestTopologyEdgeAnalysis:
         # No connectivity claim may be made from incomplete evidence
         assert not any("Isolated Replica" in t for t in titles)
         assert not data["summary"].startswith("HEALTHY")
+
+    async def test_unreadable_supplier_role_does_not_orphan_consumer(self, two_supplier_mcp):
+        supplier = _topo_replica_mock(SUFFIX.upper())
+        supplier.get_role.side_effect = RuntimeError("role unavailable")
+        data = await self._run(two_supplier_mcp, {
+            "s1": [supplier], "s2": [_topo_replica_mock(SUFFIX, role=ReplicaRole.CONSUMER)],
+        })
+        assert data["evidence_status"] == "partial"
+        assert data["suffixes"][SUFFIX]["analysis_status"] == "unknown"
+        assert not any("Orphaned Consumers" in f["title"] for f in data["findings"])
+        for finding in data["findings"]:
+            assert finding["source_names"] == ["s1"]
+            assert finding["evidence_ref"] is None
+
+    async def test_no_connection_means_no_topology_evidence(self, two_supplier_mcp):
+        with patch.object(two_supplier_mcp.connection_manager, "connect", side_effect=RuntimeError("unavailable")):
+            async with Client(two_supplier_mcp) as client:
+                result = await client.call_tool("get_replication_topology", {"server_names": ["s1", "s2"]})
+        assert result.data["evidence_status"] == "unavailable"
+        assert result.data["servers_failed"] == ["s1", "s2"]
 
     async def test_unresolved_target_is_partial(self, two_supplier_mcp):
         """Agreements to hosts outside the config: inbound analysis is partial."""
