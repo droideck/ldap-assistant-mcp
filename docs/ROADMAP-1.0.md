@@ -88,7 +88,7 @@ deprecations warn for at least one minor release before removal; removals only a
 
 | Version | Theme | Status |
 |---|---|---|
-| 0.6.0 | Truthful hardening (ship what's on `main`) | code-complete, pre-tag work below |
+| 0.6.0 | Truthful hardening | [Released 2026-12-08](https://github.com/droideck/ldap-assistant-mcp/releases/tag/v0.6.0) |
 | 0.6.x | Integration-coverage hardening series | not started |
 | 0.7.0 | Structured contract + integration bed (last broadly-breaking release) | not started |
 | 0.8.0 | Coverage & comparison | not started |
@@ -141,8 +141,12 @@ supplier-reported update errors, and missing live CI inventories.
 - [x] **Container checks.** The local Podman runs passed 138 remote tests, 29 local tests,
       five mixed-target tests, and 60 offline tests plus five against a stopped instance.
       The local-only run skipped one mixed-target test, which passed in the mixed run.
-- [ ] Confirm the hosted GitHub Actions checks on the final committed release candidate.
-- [ ] Tag `v0.6.0`, verify publication, and complete the post-publish checks in `docs/RELEASE.md`.
+- [x] All seven [Python and container jobs](https://github.com/droideck/ldap-assistant-mcp/actions/runs/48021607965)
+      and [CodeQL](https://github.com/droideck/ldap-assistant-mcp/actions/runs/48021608964) passed on `97525cc`.
+- [x] The [release workflow](https://github.com/droideck/ldap-assistant-mcp/actions/runs/48022236376)
+      published `v0.6.0` to PyPI, GitHub and the MCP Registry. The wheel and sdist checksums matched
+      across PyPI and GitHub. A fresh PyPI install answered `list_servers` and `first_look` over stdio
+      against a synthetic SOS report.
 
 #### Privacy and public error review
 
@@ -472,6 +476,8 @@ class.
   bounded follow-up when the evidence does not support continuing.
 
 ## Revision log
+
+- **2026-12-08** — Released 0.6.0 and verified the published package and registry listing.
 
 - **2026-12-08** — Recorded 0.6.0 review coverage, registry validation and live test collection checks.
   Closed the privacy review and release documentation items, retired the July audit runner for
