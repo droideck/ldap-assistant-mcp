@@ -116,7 +116,7 @@ list_healthcheck_errors()
 
 ### get_replication_status(server_name?)
 
-Get replication configuration, RUV, and agreement status for one server. LIVE only. Start here when replication is broken or misbehaving on a specific server; use `get_replication_topology` for a cross-server map and `check_replication_lag` for lag analysis.
+Get replication configuration, RUV, and agreement status for one server. LIVE only. Use `get_replication_topology` for a cross-server map and `check_replication_lag` for supplier update errors.
 
 ```
 get_replication_status(server_name: str = None)
@@ -156,7 +156,7 @@ get_replication_topology()
 
 ### check_replication_lag(suffix?, server_name?)
 
-Measure replication lag by comparing supplier and consumer CSNs. LIVE only. Use this when `first_look` or `get_replication_status` indicates stale agreements.
+Inspect the supplier's agreement update status. LIVE only. Consumer lag remains unknown because the tool only connects to the selected supplier.
 
 ```
 check_replication_lag(suffix: str = None, server_name: str = None)
@@ -168,7 +168,7 @@ check_replication_lag(suffix: str = None, server_name: str = None)
 | suffix | str | No | Specific suffix to check |
 | server_name | str | No | Target server name |
 
-**Returns:** Per-agreement lag status with CSN comparisons and severity assessment.
+**Returns:** Per-agreement supplier status and errors, with unknown consumer lag.
 
 ---
 
@@ -199,7 +199,7 @@ get_agreement_status(
 )
 ```
 
-**Returns:** Agreement configuration, synchronization status, timestamps, and errors.
+**Returns:** Agreement configuration, supplier update status, timestamps, and errors.
 
 ---
 
@@ -940,7 +940,7 @@ Result: Detailed performance metrics and bottleneck analysis
 ```
 You: "Check replication status"
 Assistant: [Calls get_replication_status()]
-Result: Replica status with any lag or errors
+Result: Replica status and supplier-reported errors
 
 You: "Show me the topology"
 Assistant: [Calls get_replication_topology()]

@@ -14,6 +14,7 @@ from lib389 import DirSrv
 
 from ldap_assistant_mcp.core import (
     LDAPServerConfig,
+    UnsupportedLDAPSocketURL,
     _is_loopback_host,
     env_strict_bool,
 )
@@ -187,7 +188,7 @@ def remote_plaintext_bind(config: Union[LDAPServerConfig, ServerConfig]) -> bool
         and config.bind_password
         and not config.is_archive
         and not config.is_offline
-        and not (config.is_local and config.serverid)
+        and not config.use_ldapi
         and config.ldap_url.lower().startswith("ldap://")
         and not _is_loopback_host(urlparse(config.ldap_url).hostname)
     )
@@ -297,6 +298,10 @@ class ConnectionManager:
         if config.is_archive:
             return self._connect_archive(config)
 
+        endpoint = urlparse(config.ldap_url)
+        if endpoint.scheme == "ldapi":
+            raise UnsupportedLDAPSocketURL()
+
         # Offline mode is only meaningful for a local instance with a
         # serverid; without one there are no paths to analyze, and falling
         # through would attempt a live bind to a server that is documented
@@ -338,15 +343,12 @@ class ConnectionManager:
         # A simple bind sends the bind password in cleartext.
         # Over plain ldap:// to a non-loopback host it would cross the
         # network unencrypted, so refuse unless explicitly allowed.
-        # Loopback targets (localhost, 127.0.0.0/8, ::1) stay permitted, as
-        # do local instances (is_local=true + serverid): those bind to the
-        # same machine, often via its own FQDN, so no network is crossed —
-        # mirroring the is_local exemption of the LDAPS reqcert guard below.
+        # Local filesystem access does not determine where TCP traffic goes.
         if remote_plaintext_bind(config):
             if not config.allow_insecure_plaintext:
                 raise ConnectionFailed(
                     f"Refusing to connect to server '{server_name}': a simple bind over unencrypted ldap:// "
-                    "to a non-loopback host would send the password in cleartext. Use ldaps://, ldapi://, "
+                    "to a non-loopback host would send the password in cleartext. Use ldaps://, local instance socket settings, "
                     "or allow_insecure_plaintext=true for isolated lab use."
                 )
             logger.warning("allow_insecure_plaintext is enabled for server '%s': the bind password "
@@ -436,14 +438,13 @@ class ConnectionManager:
         connect_timeout = _get_connect_timeout()
         ldap.set_option(ldap.OPT_NETWORK_TIMEOUT, connect_timeout)
         ldap.set_option(ldap.OPT_TIMEOUT, connect_timeout)
+        # lib389 creates and binds its LDAP handle inside open().
+        ldap.set_option(ldap.OPT_REFERRALS, 0)
 
-        # Remote LDAPS: enforce certificate verification instead of silently
-        # inheriting whatever policy /etc/openldap/ldap.conf has.  lib389's
-        # open(reqcert=...) sets OPT_X_TLS_REQUIRE_CERT and then
-        # OPT_X_TLS_NEWCTX=0 so the option takes effect.  Local instances keep
-        # lib389's behavior (the instance's own NSS certificate directory).
+        # Preserve lib389's certificate policy for local loopback connections.
+        local_loopback = config.is_local and config.serverid and _is_loopback_host(endpoint.hostname)
         open_kwargs: Dict[str, int] = {}
-        if not config.is_local and config.ldap_url.lower().startswith("ldaps://"):
+        if endpoint.scheme == "ldaps" and not config.use_ldapi and not local_loopback:
             if config.tls_verify:
                 open_kwargs["reqcert"] = ldap.OPT_X_TLS_HARD
             else:

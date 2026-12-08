@@ -64,9 +64,14 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 python_files = ["test_*.py", "run_eval.py"]
 python_functions = ["test_*"]
-addopts = "-v"
+addopts = "-v --strict-markers"
 markers = [
-    "live: requires a running 389 DS instance (see scripts/ds-test.sh); deselect with -m 'not live'",
+    "live: requires a provisioned directory instance or container topology",
+    "replication: exercises replication diagnostics against live servers",
+    "tls: exercises TLS transport",
+    "e2e: exercises packaged end-to-end behavior",
+    "eval_llm: requires an LLM evaluation backend",
+    "openldap: exercises OpenLDAP provider behavior",
 ]
 
 [tool.ruff]

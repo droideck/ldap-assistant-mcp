@@ -368,6 +368,7 @@ class TestConnectionManagerLocal:
     os.environ.get("LDAP_IS_LOCAL", "").lower() not in ("true", "1", "yes"),
     reason="Local connection tests require LDAP_IS_LOCAL=true environment"
 )
+@pytest.mark.live
 class TestLocalConnectionIntegration:
     """Integration tests for local connection functionality.
 
@@ -425,6 +426,7 @@ class TestLocalConnectionIntegration:
     os.environ.get("LDAP_IS_LOCAL", "").lower() not in ("true", "1", "yes"),
     reason="Local health check tests require LDAP_IS_LOCAL=true environment"
 )
+@pytest.mark.live
 class TestLocalHealthCheckIntegration:
     """Integration tests for health checks that require local access.
 

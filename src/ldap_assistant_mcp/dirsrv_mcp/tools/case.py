@@ -242,6 +242,10 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
                 ev_id = _evidence_id({"server": server, "probe": name, "data": payload})
                 evidence[ev_id] = {"server": server, "probe": name, "data": payload}
                 record["status"] = "succeeded"
+                if name == "config_summary":
+                    missing = [field for field, value in payload.items() if value is None]
+                    if missing:
+                        record["missing_fields"] = missing
                 record["evidence_ref"] = ev_id
             probes.append(record)
             return record
@@ -284,12 +288,13 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
                         from lib389.dseldif import DSEldif
 
                         from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import (
+                            dse_security_enabled,
                             get_dse_ldif_path,
                         )
                         dse = DSEldif(ds, path=get_dse_ldif_path(ds))
                         return {
                             "version": dse.get("cn=config", "nsslapd-versionstring", single=True),
-                            "security_enabled": (dse.get("cn=config", "nsslapd-security", single=True) or "").lower() == "on",
+                            "security_enabled": dse_security_enabled(dse),
                         }
                     _run_probe(server, "config_summary", required=True, fn=_dse_summary)
 
@@ -313,7 +318,7 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
                 if not server_probes:
                     source["evidence_status"] = "unavailable"
                     source["condition"] = "no_applicable_probes"
-                elif failed_required:
+                elif failed_required or any(p.get("missing_fields") for p in server_probes):
                     source["evidence_status"] = "partial"
                     source["condition"] = "degraded_evidence"
                 else:
@@ -331,7 +336,7 @@ def register_case_tools(mcp: "DirSrvMCP") -> None:
         failed = attempted - succeeded
         if attempted == 0:
             evidence_status = "unavailable"
-        elif failed:
+        elif skipped_servers or any(s["evidence_status"] != "complete" for s in sources):
             evidence_status = "partial"
         else:
             evidence_status = "complete"

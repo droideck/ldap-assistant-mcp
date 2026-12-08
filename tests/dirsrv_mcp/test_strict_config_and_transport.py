@@ -12,7 +12,7 @@ Covers:
   raises at startup instead of silently booting a default localhost server.
 - Duplicate server names and unknown server keys are rejected.
 - A simple bind with a password over plain ldap:// to a
-  non-loopback host is refused (loopback and is_local instances stay
+  non-loopback host is refused (loopback and local sockets stay
   allowed; allow_insecure_plaintext / LDAP_ALLOW_INSECURE_PLAINTEXT is
   the lab escape hatch).
 - The OpenLDAP provider honors tls_verify (verified certs by
@@ -235,11 +235,25 @@ class TestUrlAuthoritative:
         with pytest.raises(ValueError, match="use_ssl"):
             _server_config_from_dict(data)
 
-    def test_ldapi_url_accepted(self):
+    def test_ldapi_url_rejected_with_socket_mode_guidance(self):
         data = _base_server(ldap_url="ldapi://%2Frun%2Fslapd-x.socket")
         del data["hostname"]
-        config = _server_config_from_dict(data)
-        assert config.use_ssl is False
+        with pytest.raises(ValueError, match="use_ldapi=true"):
+            _server_config_from_dict(data)
+
+    def test_ldapi_env_url_rejected_with_socket_mode_guidance(self, monkeypatch):
+        monkeypatch.setenv("LDAP_URL", "ldapi://%2Frun%2Fslapd-x.socket")
+        with pytest.raises(ValueError, match="LDAP_USE_LDAPI"):
+            LDAPServerConfig.from_env()
+
+    def test_live_ldapi_can_use_instance_name_without_hostname(self):
+        config = _server_config_from_dict({"name": "local", "is_local": True, "serverid": "x", "use_ldapi": True})
+        ds = _connect_mocked(config)
+        ds.local_simple_allocate.assert_called_once_with(
+            serverid="x", ldapuri="ldapi://%2Fvar%2Frun%2Fslapd-x.socket",
+            binddn="cn=Directory Manager", password=None,
+        )
+        ds.open.assert_called_once_with(saslmethod="EXTERNAL")
 
     def test_ldapi_url_with_use_ssl_true_raises(self):
         data = _base_server(ldap_url="ldapi://%2Frun%2Fslapd-x.socket", use_ssl=True)
@@ -271,6 +285,19 @@ class TestUrlAuthoritative:
         assert config.port == 1389
 
     # -- env parity ---------------------------------------------------------
+
+    @pytest.mark.parametrize("url", ["ldap://", "ldaps:///directory", "ldap://:389"])
+    def test_env_explicit_url_requires_host(self, monkeypatch, url):
+        monkeypatch.setenv("LDAP_URL", url)
+        monkeypatch.setenv("LDAP_HOSTNAME", "fallback.invalid")
+        with pytest.raises(ValueError, match="hostname"):
+            LDAPServerConfig.from_env()
+
+    def test_env_url_rejects_embedded_credentials(self, monkeypatch):
+        monkeypatch.setenv("LDAP_URL", "ldaps://test:private-value@localhost")
+        with pytest.raises(ValueError, match="must not contain credentials") as exc:
+            LDAPServerConfig.from_env()
+        assert "private-value" not in str(exc.value)
 
     def test_env_unknown_url_scheme_raises(self, monkeypatch):
         monkeypatch.setenv("LDAP_URL", "ldapx://host.example.com:389")
@@ -462,15 +489,35 @@ class TestPlaintextBindRejection:
         )
         mock_ds.open.assert_called_once_with(reqcert=ldap.OPT_X_TLS_HARD)
 
-    def test_local_instance_with_fqdn_url_exempt(self):
-        """is_local + serverid binds to the same machine — no network crossed."""
-        mock_ds = _connect_mocked(
-            _live_config(
-                name="local-fqdn",
-                ldap_url="ldap://myhost.example.com:389",
-                is_local=True,
-                serverid="standalone",
+    def test_local_file_access_does_not_exempt_plaintext_tcp(self):
+        cm = ConnectionManager()
+        cm.add_server(_live_config(
+            ldap_url="ldap://directory.example.test:389", is_local=True, serverid="standalone",
+        ))
+        with patch("ldap_assistant_mcp.dirsrv_mcp.connection.DirSrv") as allocate:
+            with pytest.raises(ConnectionFailed, match="cleartext"):
+                cm.connect("live")
+            allocate.assert_not_called()
+
+    def test_non_loopback_ldaps_with_local_file_access_verifies_tls(self):
+        ds = _connect_mocked(_live_config(
+            ldap_url="ldaps://directory.example.test:636", is_local=True, serverid="standalone",
+        ))
+        ds.open.assert_called_once_with(reqcert=ldap.OPT_X_TLS_HARD)
+
+    def test_referrals_disabled_before_handle_opens(self):
+        cm = ConnectionManager()
+        cm.add_server(_live_config())
+        with patch("ldap_assistant_mcp.dirsrv_mcp.connection.DirSrv") as allocate, \
+             patch("ldap_assistant_mcp.dirsrv_mcp.connection.ldap.set_option") as set_option:
+            allocate.return_value.open.side_effect = lambda **_: set_option.assert_any_call(
+                ldap.OPT_REFERRALS, 0,
             )
+            cm.connect("live")
+
+    def test_local_file_access_with_loopback_still_connects(self):
+        mock_ds = _connect_mocked(
+            _live_config(is_local=True, serverid="standalone"),
         )
         mock_ds.open.assert_called_once()
 
@@ -564,6 +611,10 @@ class TestOpenLDAPTls:
         opts = {c.args[0]: c.args[1] for c in conn.set_option.call_args_list}
         assert opts.get(ldap.OPT_X_TLS_REQUIRE_CERT) == ldap.OPT_X_TLS_HARD
         assert opts.get(ldap.OPT_X_TLS_NEWCTX) == 0
+
+    def test_disables_referrals(self):
+        conn = self._bind_and_capture(_openldap_config(use_ssl=True))
+        conn.set_option.assert_any_call(ldap.OPT_REFERRALS, 0)
 
     def test_ssl_tls_verify_false_relaxes(self):
         config = _openldap_config(port=636, use_ssl=True, tls_verify=False)

@@ -739,6 +739,7 @@ class TestReplicationTopologyOffline:
     os.environ.get("LDAP_IS_OFFLINE", "").lower() not in ("true", "1", "yes"),
     reason="Offline integration tests require LDAP_IS_OFFLINE=true environment"
 )
+@pytest.mark.live
 class TestOfflineConnectionIntegration:
     """Integration tests for offline connection functionality.
 

@@ -18,6 +18,12 @@ from lib389.dseldif import DSEldif
 from ldap_assistant_mcp.lib.privacy import is_secret_attribute
 
 
+def dse_security_enabled(dse: DSEldif) -> bool | None:
+    """Read the TLS switch, preserving unknown for missing or invalid evidence."""
+    value = dse.get("cn=config", "nsslapd-security", single=True)
+    return {"on": True, "off": False}.get((value or "").lower())
+
+
 def _decode_base64_value(b64_text: str) -> str:
     """Decode a base64 LDIF value (``attr:: ...``) to text.
 

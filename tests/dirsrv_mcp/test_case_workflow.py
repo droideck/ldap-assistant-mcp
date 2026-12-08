@@ -120,6 +120,22 @@ class TestCaseSnapshot:
         assert source["mode"] == "archive"
         assert source["evidence_status"] == "complete"
 
+    @pytest.mark.parametrize(("setting", "value"), [
+        ("", None), ("nsslapd-security: invalid", None), ("nsslapd-security: off", False),
+        ("nsslapd-security: on", True),
+    ])
+    async def test_snapshot_tls_evidence(self, archive_mcp, tmp_path, setting, value):
+        path = tmp_path / "etc/dirsrv/slapd-t015/dse.ldif"
+        path.write_text(DSE_LDIF.replace("nsslapd-security: on", setting))
+        data = await _call(archive_mcp, "collect_case_snapshot", {"focus": "config"})
+        probe, = data["probes"]
+        evidence = data["evidence"][probe["evidence_ref"]]["data"]
+        assert evidence["security_enabled"] is value
+        assert evidence["version"] == "389-Directory/2.4.6"
+        assert probe.get("missing_fields", []) == (["security_enabled"] if value is None else [])
+        expected = "partial" if value is None else "complete"
+        assert data["evidence_status"] == data["sources"][0]["evidence_status"] == expected
+
     async def test_snapshot_evidence_ids_are_stable(self, archive_mcp):
         d1 = await _call(archive_mcp, "collect_case_snapshot", {})
         d2 = await _call(archive_mcp, "collect_case_snapshot", {})

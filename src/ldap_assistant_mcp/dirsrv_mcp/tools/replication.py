@@ -10,8 +10,6 @@ import json
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-import ldap
-
 from lib389._constants import ReplicaRole
 from lib389.conflicts import ConflictEntries, GlueEntries
 from lib389.properties import AGMT_UPDATE_STATUS, AGMT_UPDATE_STATUS_JSON
@@ -28,15 +26,6 @@ if TYPE_CHECKING:
     from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
 
 _RO = ToolAnnotations(readOnlyHint=True, idempotentHint=True, destructiveHint=False, openWorldHint=True)
-
-# lib389's Agreement.get_agmt_status() opens a NEW connection to the consumer
-# and, when no explicit credentials are given, reuses the SUPPLIER's bind
-# DN/password (lib389 agreement.py: get_consumer_maxcsn).  In heterogeneous
-# topologies the consumer may not accept those credentials; that failure means
-# the consumer-side status is UNKNOWN, not that replication is broken.
-CONSUMER_STATUS_UNKNOWN_REASON = (
-    "unknown - consumer connection could not be established with supplier credentials"
-)
 
 def _sanitize_replication_result(mcp: "DirSrvMCP", result: Dict[str, Any]) -> Dict[str, Any]:
     """Sanitize replication result for privacy mode."""
@@ -198,34 +187,25 @@ def _parse_ruv_for_display(ruv: RUV) -> Dict[str, Any]:
     except Exception as e:
         return {"error": format_error_message(e), "replicas": [], "replica_count": 0}
 
-def _agreement_status(agmt, mcp: DirSrvMCP) -> Dict[str, Any]:
-    # lib389 may reuse supplier credentials for a second bind to the consumer.
-    if len(mcp.server_configs) > 1:
-        raw = agmt.get_attr_val_utf8(AGMT_UPDATE_STATUS_JSON)
-        try:
-            update = json.loads(raw) if raw else None
-        except json.JSONDecodeError:
-            update = None
-        if isinstance(update, dict) and update.get("state") in ("green", "amber", "red"):
-            return {
-                "msg": "Unknown",
-                "state": update["state"],
-                "reason": update.get("message") or "No supplier update message.",
-            }
-        # The legacy "Error (N)" prefix also appears on successful updates
-        # and busy replicas. Only an explicit LDAP error establishes failure.
-        legacy = agmt.get_attr_val_utf8(AGMT_UPDATE_STATUS) or ""
-        error = " - ldap error:" in legacy.lower()
-        return {"msg": "Unknown", "state": "red" if error else "unknown",
-                "reason": legacy or "Consumer status requires a separate LDAP target."}
-
-    status = json.loads(agmt.get_agmt_status(return_json=True))
-    # lib389 can swallow a consumer read error and return a normal status
-    # containing a sentinel in place of either CSN.
-    if any(not status.get(key) or status[key].lower() in ("unknown", "unavailable")
-           for key in ("agmt_maxcsn", "con_maxcsn")):
-        status["msg"] = "Unknown"
-    return status
+def supplier_agreement_status(agmt) -> Dict[str, Any]:
+    # lib389's get_agmt_status can bind to a consumer with supplier credentials.
+    raw = agmt.get_attr_val_utf8(AGMT_UPDATE_STATUS_JSON)
+    try:
+        update = json.loads(raw) if raw else None
+    except json.JSONDecodeError:
+        update = None
+    if isinstance(update, dict) and update.get("state") in ("green", "amber", "red"):
+        return {
+            "msg": "Unknown",
+            "state": update["state"],
+            "reason": update.get("message") or "No supplier update message.",
+        }
+    # The legacy "Error (N)" prefix also appears on successful updates
+    # and busy replicas. Only an explicit LDAP error establishes failure.
+    legacy = agmt.get_attr_val_utf8(AGMT_UPDATE_STATUS) or ""
+    error = " - ldap error:" in legacy.lower()
+    return {"msg": "Unknown", "state": "red" if error else "unknown",
+            "reason": legacy or "Consumer CSN was not measured."}
 
 
 def _get_agreement_details(agmt, mcp: DirSrvMCP) -> Dict[str, Any]:
@@ -242,17 +222,9 @@ def _get_agreement_details(agmt, mcp: DirSrvMCP) -> Dict[str, Any]:
         }
 
         try:
-            agmt_data["status"] = _agreement_status(agmt, mcp)
-        except ldap.INVALID_CREDENTIALS as e:
-            agmt_data["status"] = {
-                "state": "unknown",
-                "msg": "Unknown",
-                "reason": CONSUMER_STATUS_UNKNOWN_REASON,
-                "error": format_error_message(e),
-                "consumer_reachable": False,
-            }
+            agmt_data["status"] = supplier_agreement_status(agmt)
         except Exception as e:
-            agmt_data["status"] = {"error": format_error_message(e), "state": "unknown"}
+            agmt_data["status"] = {"msg": "Unknown", "state": "unknown", "error": format_error_message(e)}
 
         agmt_data["last_update_start"] = agmt.get_attr_val_utf8("nsds5replicaLastUpdateStart")
         agmt_data["last_update_end"] = agmt.get_attr_val_utf8("nsds5replicaLastUpdateEnd")
@@ -281,7 +253,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
 
         Start here when replication is broken or misbehaving on a specific server.
         For a cross-server topology map, use ``get_replication_topology``.
-        For lag analysis, use ``check_replication_lag``.
+        Use ``check_replication_lag`` for supplier update errors. Consumer lag is unknown.
 
         Args:
             server_name: Target server name. Required when multiple sources are configured.
@@ -363,11 +335,9 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                         for agmt in agmts.list():
                             agmt_details = _get_agreement_details(agmt, mcp)
                             replica_info["agreements"].append(agmt_details)
-                            if "error" in agmt_details:
-                                failed_reads.add("agreement details")
-
-                            # Check agreement status
                             status = agmt_details.get("status", {})
+                            if "error" in agmt_details or "error" in status:
+                                failed_reads.add("agreement details")
                             if status.get("state") == "red":
                                 findings.append(
                                     format_finding(
@@ -392,19 +362,6 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                                         metadata={"agreement": agmt_details.get("name"), "suffix": suffix},
                                     )
                                 )
-                            elif status.get("msg") == "Not in Synchronization":
-                                if "Replication still in progress" not in status.get("reason", ""):
-                                    findings.append(
-                                        format_finding(
-                                            title=f"Replication Lag: {agmt_details.get('name')}",
-                                            severity=Severity.MEDIUM,
-                                            impact=f"Consumer {agmt_details.get('consumer_host')} is behind",
-                                            details=f"Supplier CSN: {status.get('agmt_maxcsn')}, Consumer CSN: {status.get('con_maxcsn')}",
-                                            remediation="Check for network issues or heavy load on supplier/consumer",
-                                            server=target,
-                                            metadata={"agreement": agmt_details.get("name"), "suffix": suffix},
-                                        )
-                                    )
 
                             if (agmt_details.get("enabled") or "on").lower() == "off":
                                 findings.append(
@@ -851,25 +808,18 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
         suffix: Optional[str] = None,
         server_name: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Measure replication lag by comparing supplier and consumer CSNs. LIVE only.
+        """Inspect the supplier's agreement update status. LIVE only.
 
-        Use this when ``first_look`` or ``get_replication_status`` indicates
-        stale agreements. Returns per-agreement lag severity and timestamps.
-
-        In a multi-source inventory, consumer CSNs are unknown. With a single
-        configured source, reading the consumer CSN opens a connection to each consumer
-        using this server's (the supplier's) bind credentials. If a consumer
-        does not accept them, its status is reported as unknown.
+        Consumer CSNs are not measured, so lag remains unknown. Supplier-reported
+        agreement failures still appear in the results.
 
         Args:
             suffix: Specific suffix to check. If not specified, checks all.
             server_name: Target server name. Required when multiple sources are configured.
 
         Returns:
-            Per-agreement lag status (in_sync, syncing, lagging, error,
-            unknown) with CSN comparisons, severity assessment, and
-            recommendations. Agreements still catching up are counted
-            separately from synchronized ones.
+            Per-agreement supplier status and errors, with unknown lag where
+            a consumer CSN would be required.
         """
         target = mcp.select_server(server_name)
         if not target:
@@ -897,10 +847,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
             failed_reads = set()
             completed_replicas = 0
             findings = []
-            in_sync_count = 0
-            lagging_count = 0
             error_count = 0
-            catching_up_count = 0
             unknown_count = 0
 
             for replica in replicas_list:
@@ -927,13 +874,15 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                         }
 
                         try:
-                            status = _agreement_status(agmt, mcp)
+                            status = supplier_agreement_status(agmt)
 
-                            lag_entry["status"] = status.get("msg", "Unknown")
-                            lag_entry["supplier_csn"] = status.get("agmt_maxcsn", "Unknown")
-                            lag_entry["consumer_csn"] = status.get("con_maxcsn", "Unknown")
-                            lag_entry["state"] = status.get("state", "unknown")
-                            lag_entry["reason"] = status.get("reason", "")
+                            lag_entry.update(
+                                status=status["msg"],
+                                supplier_csn="Unknown",
+                                consumer_csn="Unknown",
+                                state=status["state"],
+                                reason=status["reason"],
+                            )
 
                             if status.get("state") == "red":
                                 lag_entry["lag_status"] = "error"
@@ -949,45 +898,15 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                                         metadata={"agreement": agmt_name, "suffix": rep_suffix},
                                     )
                                 )
-                            elif lag_entry["status"] == "Unknown" or lag_entry["state"] == "unknown":
+                            else:
                                 lag_entry["lag_status"] = "unknown"
                                 unknown_count += 1
-                            elif lag_entry["status"] == "In Synchronization":
-                                lag_entry["lag_status"] = "in_sync"
-                                in_sync_count += 1
-                            elif "Replication still in progress" in lag_entry["reason"]:
-                                lag_entry["lag_status"] = "syncing"
-                                catching_up_count += 1
-                            else:
-                                lag_entry["lag_status"] = "lagging"
-                                lagging_count += 1
-                                findings.append(
-                                    format_finding(
-                                        title=f"Replication Lag Detected: {agmt_name}",
-                                        severity=Severity.MEDIUM,
-                                        impact=f"Consumer {consumer_host} is behind supplier",
-                                        details=f"Supplier CSN: {lag_entry['supplier_csn']}, Consumer CSN: {lag_entry['consumer_csn']}",
-                                        remediation="Check network connectivity, consumer load, and changelog",
-                                        server=target,
-                                        metadata={"agreement": agmt_name, "suffix": rep_suffix},
-                                    )
-                                )
 
-                        except ldap.INVALID_CREDENTIALS as e:
-                            # The consumer rejected the supplier's credentials
-                            # (lib389 reuses them for the consumer connection).
-                            # Consumer status is unknown - this is not, by
-                            # itself, a replication error.
-                            lag_entry["status"] = "unknown"
-                            lag_entry["lag_status"] = "unknown"
-                            lag_entry["reason"] = CONSUMER_STATUS_UNKNOWN_REASON
-                            lag_entry["error"] = format_error_message(e)
-                            unknown_count += 1
                         except Exception as e:
                             lag_entry["status"] = "unknown"
                             lag_entry["error"] = format_error_message(e)
                             lag_entry["lag_status"] = "unknown"
-                            failed_reads.add("consumer agreement status")
+                            failed_reads.add("supplier agreement status")
                             unknown_count += 1
 
                         lag_data.append(lag_entry)
@@ -997,38 +916,26 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
                     failed_reads.add("replica agreements")
                     mcp.logger.warning("Error checking lag for replica: %s", e)
 
-            total = in_sync_count + catching_up_count + lagging_count + error_count + unknown_count
             if error_count > 0:
                 summary = f"CRITICAL: {error_count} agreement(s) in error state"
-            elif lagging_count > 0:
-                summary = f"WARNING: {lagging_count} of {total} agreement(s) showing lag"
             elif failed_reads:
                 summary = "UNKNOWN: replication lag evidence could not be read completely"
             elif unknown_count > 0:
-                reason = "outside selected scope" if len(mcp.server_configs) > 1 else "could not compare CSNs using supplier credentials"
-                summary = f"UNKNOWN: {unknown_count} of {total} agreement(s) have unknown consumer status ({reason})"
-            elif catching_up_count > 0:
-                summary = (
-                    f"IN PROGRESS: {in_sync_count} synchronized, "
-                    f"{catching_up_count} catching up"
-                )
-            elif total > 0:
-                summary = f"HEALTHY: All {in_sync_count} agreement(s) in sync"
+                summary = f"UNKNOWN: consumer lag was not measured for {unknown_count} agreement(s)"
             else:
                 summary = "No outbound replication agreements found"
 
-            missing_csns = any(entry["status"] == "Unknown" for entry in lag_data)
             return _sanitize_replication_result(mcp, {
                 "type": "replication_lag",
                 "server": target,
                 "suffix_filter": suffix,
                 "summary": summary,
-                "in_sync_count": in_sync_count,
-                "catching_up_count": catching_up_count,
-                "lagging_count": lagging_count,
+                "in_sync_count": 0,
+                "catching_up_count": 0,
+                "lagging_count": 0,
                 "error_count": error_count,
                 "unknown_count": unknown_count,
-                **({"evidence_status": "partial"} if unknown_count or missing_csns else {}),
+                **({"evidence_status": "partial"} if lag_data else {}),
                 **_read_gaps(failed_reads, bool(lag_data or completed_replicas)),
                 "lag_data": lag_data,
                 "findings": findings,
@@ -1292,8 +1199,7 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
 
         Use this to inspect schedule, flow control, and error details for
         a specific agreement. For a broader view, use ``get_replication_status``.
-        Consumer-side sync status requires each consumer to accept this
-        server's bind credentials; otherwise it is reported as unknown.
+        Reports supplier-side agreement status. Consumer synchronization is unknown.
 
         Args:
             agreement_name: Specific agreement name. If not specified,
@@ -1369,6 +1275,8 @@ def register_replication_tools(mcp: DirSrvMCP) -> None:
 
                             # Analyze for issues
                             status = agmt_data.get("status", {})
+                            if "error" in agmt_data or "error" in status:
+                                failed_reads.add("agreement details")
                             if status.get("state") == "red":
                                 findings.append(
                                     format_finding(

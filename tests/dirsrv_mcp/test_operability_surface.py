@@ -409,9 +409,10 @@ def test_fastmcp_factory_rejects_credentials_in_url(tmp_path):
         assert private not in diagnostic
 
 
-def test_passive_doctor_refuses_unusable_plaintext(tmp_path, capsys):
+@pytest.mark.parametrize("local", [{}, {"is_local": True, "serverid": "fixture"}])
+def test_passive_doctor_refuses_unusable_plaintext(tmp_path, capsys, local):
     cfg = _write_config(tmp_path, {"servers": [{
-        "name": "fixture", "hostname": CANARY_HOSTNAME, "bind_password": CANARY_PASSWORD,
+        "name": "fixture", "hostname": CANARY_HOSTNAME, "bind_password": CANARY_PASSWORD, **local,
     }]}, mode=0o600)
     with patch("ldap_assistant_mcp.dirsrv_mcp.connection.ConnectionManager.connect") as connect:
         with pytest.raises(SystemExit) as stopped:
@@ -421,6 +422,28 @@ def test_passive_doctor_refuses_unusable_plaintext(tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["servers"][0]["config_state"] == "invalid"
     assert "ldaps" in report["servers"][0]["detail"]
+
+
+def test_socket_url_rejection_reports_safe_guidance(tmp_path, monkeypatch, capsys):
+    cfg = _write_config(tmp_path, {"servers": [{
+        "name": "fixture", "ldap_url": "ldapi://%2Frun%2Fprivate-fixture.socket", "auth_method": "anonymous",
+    }]})
+    with pytest.raises(SystemExit) as stopped:
+        main(["doctor", "--json", "--config", str(cfg)])
+    assert stopped.value.code == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "config_error"
+    assert "use_ldapi=true" in report["error"]
+    assert "private-fixture" not in report["error"]
+
+    monkeypatch.setenv("LDAP_SERVERS_CONFIG", str(cfg))
+    with patch.object(DirSrvMCP, "run") as run, pytest.raises(SystemExit) as stopped:
+        main([])
+    run.assert_not_called()
+    assert stopped.value.code == 1
+    err = capsys.readouterr().err
+    assert "use_ldapi=true" in err
+    assert "private-fixture" not in err
 
 
 @pytest.mark.parametrize("overrides", [{"use_ldapi": True}, {"use_ldapi": True, "is_local": True}])

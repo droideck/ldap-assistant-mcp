@@ -4,7 +4,7 @@ Publishing is **automated**: pushing a `v*` tag runs
 [release.yml](../.github/workflows/release.yml), which builds the package,
 verifies the tag matches `pyproject.toml`, publishes to PyPI via trusted
 publishing, publishes to the official MCP Registry via `mcp-publisher`
-(that step self-skips while `server.json` is absent), and creates a
+using the tracked `server.json` manifest, and creates a
 GitHub Release carrying the same wheel/sdist that went to PyPI.
 
 This checklist covers only what the workflow cannot do for you.
@@ -23,7 +23,7 @@ Version lockstep — all of these must agree:
 
 - [ ] `pyproject.toml` `version`
 - [ ] README version badge
-- [ ] `server.json` `version` (once it exists)
+- [ ] `uv.lock` package version and both `server.json` version declarations
 - [ ] `CHANGELOG.md` has a section for this version (dated, no "Unreleased"
       leftovers)
 
@@ -40,7 +40,7 @@ Artifact hygiene:
 
 - [ ] No secrets in the artifacts:
       `tar tzf dist/*.tar.gz | grep -E 'servers.*\.json|fastmcp\.json'`
-      matches **nothing** (the sdist only-includes `src/` and `CHANGELOG.md`;
+      matches **nothing** (the sdist includes package sources, release notes and recipes;
       any hit means the build config regressed)
 - [ ] The MCP Registry ownership token survives into the PyPI long
       description: `unzip -p dist/*.whl '*/METADATA' | grep mcp-name`
@@ -61,7 +61,7 @@ git push origin v0.X.Y
 ```
 
 - [ ] Watch the Actions run: build → publish-pypi → publish-mcp-registry
-      + github-release (registry step skips until `server.json` lands)
+      + github-release
 
 ## Post-publish verification
 

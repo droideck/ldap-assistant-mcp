@@ -21,6 +21,7 @@ from ldap_assistant_mcp.dirsrv_mcp.tools.config import _replica_role_from_type_f
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_error_message, format_tool_error
 from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import (
     dn_equals,
+    dse_security_enabled,
     find_child_dns,
     get_dse_ldif_path,
     get_rdn_value,
@@ -252,7 +253,7 @@ def _build_archive_analysis(
     version = dse.get("cn=config", "nsslapd-versionstring", single=True)
     port = dse.get("cn=config", "nsslapd-port", single=True)
     secure_port = dse.get("cn=config", "nsslapd-secureport", single=True)
-    security = dse.get("cn=config", "nsslapd-security", single=True)
+    security_enabled = dse_security_enabled(dse)
 
     ldbm_dn = "cn=ldbm database,cn=plugins,cn=config"
     backend_dns = find_child_dns(dse, ldbm_dn)
@@ -383,7 +384,7 @@ def _build_archive_analysis(
             "version": version,
             "port": port,
             "secure_port": secure_port,
-            "security_enabled": security == "on" if security else False,
+            "security_enabled": security_enabled,
             "backends": backends,
             "backend_count": len(backends),
             "suffixes": suffixes,

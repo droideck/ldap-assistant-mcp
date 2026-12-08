@@ -12,7 +12,7 @@ from fastmcp import Client
 
 from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.live]
+pytestmark = [pytest.mark.asyncio, pytest.mark.live, pytest.mark.replication]
 
 
 async def test_get_replication_status_returns_valid_structure(dirsrv_server: DirSrvMCP):
