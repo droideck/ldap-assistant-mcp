@@ -770,15 +770,20 @@ def _sanitize_case_result(mcp: "DirSrvMCP", result: Dict[str, Any]) -> Dict[str,
             for p in sanitized["probes"]
         ]
     if isinstance(sanitized.get("evidence"), dict):
+        def scrub(value):
+            # Probe field names are supplied by the collector. Monitor values
+            # can be multi-valued and log coverage nests one record per family.
+            if isinstance(value, str):
+                return sanitizer.sanitize_text(value)
+            if isinstance(value, list):
+                return [scrub(entry) for entry in value]
+            if isinstance(value, dict):
+                return {key: scrub(entry) for key, entry in value.items()}
+            return value
+
         new_evidence = {}
         for ev_id, item in sanitized["evidence"].items():
-            data = item.get("data")
-            if isinstance(data, dict):
-                data = {
-                    k: (sanitizer.sanitize_text(v) if isinstance(v, str) else v)
-                    for k, v in data.items()
-                }
-            new_evidence[ev_id] = {**item, "data": data}
+            new_evidence[ev_id] = {**item, "data": scrub(item.get("data"))}
         sanitized["evidence"] = new_evidence
     return sanitized
 

@@ -22,7 +22,7 @@ It answers with prioritized findings (severity, impact, remediation) from 50 rea
 ### Prerequisites
 
 - Linux (primary) or macOS. Windows is not supported natively (python-ldap has no official Windows wheels) — use WSL2 (see the [install playbook](docs/playbooks/install-troubleshooting.md#windows-and-wsl2))
-- Python 3.11+ (3.13 is what CI tests against)
+- Python 3.11+ (CI tests 3.11, 3.12 and 3.13)
 - [`uv`](https://docs.astral.sh/uv/) package manager
 - MCP client (Claude Desktop, Claude Code, Cursor, Gemini CLI, etc.)
 - System development libraries (needed to build `python-ldap`):
@@ -81,6 +81,8 @@ fastmcp install claude-desktop fastmcp.json   # or: fastmcp install claude-code 
 Then set `LDAP_SERVERS_CONFIG` in the generated client entry as above. See the [Development Guide](docs/DEVELOPMENT.md) for test containers and architecture.
 
 ## Configure your servers
+
+**Upgrading from 0.5.x.** Run `ldap-assistant-mcp --check-config` against your inventory before restarting your client. Unknown keys, invalid booleans, empty inventories, and conflicting URL settings now fail validation. Use LDAPS for a remote password bind. For a local 389 DS socket, set `is_local`, `use_ldapi`, and `serverid` and omit the URL. Restrict an inventory containing an inline password to its owner (`chmod 600`) or use secret indirection. Multi-source clients should discover aliases with `list_servers` and pass the intended targets explicitly. See the [0.6.0 migration notes](CHANGELOG.md#migration-notes).
 
 Create a `servers.json` with your LDAP server(s). **Note:** the `name` field is never redacted in privacy mode — it is passed as-is to AI agents so they can reference servers across tool calls. Do not put hostnames, IPs, or other private information in server names.
 
@@ -210,6 +212,14 @@ When privacy mode is enabled (default):
 | Archive / SOS | `analyze_archive`, `investigate_slow_searches`, `validate_configuration`, `compare_dse_configs` | Inventory, slow-search counts with source references, offline config lint, full dse.ldif diff |
 | Users & Groups | list/search/inspect users, active/locked filters, groups | Count-only in privacy mode |
 | Advanced | `ldap_search`, `run_monitor`, `list_servers`, cn=config resources | Generic search (sensitive-data mode only) |
+| Operability | `service_liveness`, `service_readiness`, `get_capabilities` | Check the MCP process, validate configuration, and discover which tools can run on each source |
+| Support cases | `inspect_log_coverage`, `collect_case_snapshot`, `correlate_incident_window`, `render_case_packet` | Check log time spans, collect evidence, correlate events and render a case packet |
+
+The 389 DS provider offers nine prompts. For support work, start with `intake_389ds_support_case(symptom)`, investigate a time range with `build_389ds_incident_timeline(incident_window)`, and prepare a handoff with `prepare_389ds_escalation(ask)`. The [prompt reference](src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md#prompts) lists all nine.
+
+Three resource forms expose live configuration. Use `config://config-all` or `config://config-attribute/{attribute}` for a single configured server and `ldap://{server_name}/config` for a named server. Credential fields are withheld in both privacy modes.
+
+For startup troubleshooting, run `ldap-assistant-mcp doctor --json`. Add `--connect --server ALIAS` to probe a specific source. To save an owner-only JSON report with versions and a redacted configuration fingerprint, run `ldap-assistant-mcp support-bundle --output bundle.json`.
 
 ## Environment Variable Reference
 

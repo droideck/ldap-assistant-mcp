@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Type
 
@@ -389,20 +390,16 @@ def _cmd_support_bundle(config_path: Optional[str], output: str) -> int:
         return 2
 
     try:
-        fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(payload)
-        finally:
-            # os.fdopen owns fd; nothing else to close here.
-            pass
-        # If the file pre-existed, O_CREAT mode was ignored — enforce 0600.
-        os.chmod(output, 0o600)
-    except OSError as exc:
-        print(f"support-bundle: cannot write {output!r}: {exc}", file=sys.stderr)
+        # Install the finished 0600 file atomically, including on overwrite.
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(output) or ".") as staging:
+            with tempfile.NamedTemporaryFile(dir=staging, delete=False) as fh:
+                fh.write(encoded)
+            os.replace(fh.name, output)
+    except OSError:
+        print("support-bundle: cannot write output. Check the destination and its permissions.", file=sys.stderr)
         return 2
 
-    print(f"support bundle written to {output} ({len(encoded)} bytes, mode 0600)")
+    print(f"support bundle written ({len(encoded)} bytes, mode 0600)")
     return 0
 
 

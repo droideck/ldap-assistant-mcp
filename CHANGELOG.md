@@ -56,6 +56,9 @@ Highlights:
   psutil/socket data; cumulative counters thresholded as rates per uptime
 
 ### Security & privacy
+- Case snapshots also redact identifiers in multi-valued monitor evidence.
+- Support bundles replace existing reports atomically with owner-only files.
+  Write failures preserve the previous report and omit its path from diagnostics.
 - CLI configuration failures omit private inventory values and paths. Supply
   bind credentials separately from the LDAP URL. Passive readiness checks
   flag blocked remote plaintext binds and incomplete LDAPI configurations.
@@ -84,9 +87,10 @@ Highlights:
   families, pretty-JSON, corrupt-gz tolerance, decompression budgets,
   streaming audit parser with LDIF unfolding and base64 DNs; rotated-only
   families readable; `include_archived_logs` on error/audit tools
-- Oversized structured responses are real tool errors; timeout errors state
-  cancellation truth; error dicts carry stable `error_code`/`category`/
-  `retryable`; ReDoS-safe structural regex validation
+- Oversized structured responses return MCP errors. Timeout errors describe
+  cancellation limits. Standard tool error dictionaries carry `error_code`,
+  `category`, and `retryable`. Clients should also handle MCP errors and
+  tool-specific error results. Structural validation rejects unsafe regexes.
 - Cursor pagination (`has_more`/`next_cursor`) on user/group listings
 
 ### Added - case workflow MVP & operability

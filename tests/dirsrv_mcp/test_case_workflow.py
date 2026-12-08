@@ -106,6 +106,22 @@ class TestLogCoverage:
 
 
 class TestCaseSnapshot:
+    @pytest.mark.parametrize("exposed", [False, True])
+    async def test_multivalued_monitor_evidence(self, monkeypatch, exposed):
+        monkeypatch.setenv("LDAP_MCP_EXPOSE_SENSITIVE_DATA", str(exposed).lower())
+        config = LDAPServerConfig(name="fixture", hostname="localhost")
+        server = DirSrvMCP(servers=[config], include_env_fallback=False)
+        marker = "monitor-fixture.internal.example"
+        attrs = {"version": [marker], "currentconnections": ["3"], "opscompleted": ["42"]}
+        with patch.object(server.connection_manager, "connect"), patch(
+            "lib389.monitor.Monitor.get_attrs_vals_utf8", return_value=attrs
+        ):
+            data = await _call(server, "collect_case_snapshot", {"focus": "config"})
+        probe, = data["probes"]
+        evidence = data["evidence"][probe["evidence_ref"]]["data"]
+        assert (marker in str(data)) == exposed
+        assert evidence["current_connections"] == ["3"]
+
     async def test_snapshot_collects_with_evidence_ids(self, archive_mcp):
         data = await _call(archive_mcp, "collect_case_snapshot", {})
         assert data["type"] == "case_snapshot"

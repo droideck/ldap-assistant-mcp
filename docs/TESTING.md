@@ -145,7 +145,7 @@ tests/dirsrv_mcp/
 
 ## Tool-selection eval
 
-The `tests/eval/` directory contains a tool-selection evaluation framework. It runs a 31-case dataset (`tests/eval/eval_dataset.json`) that checks whether tool descriptions route prompts to the right tool, plus guards for annotation and tag completeness.
+The `tests/eval/` directory contains a tool-selection evaluation framework. It runs a 39-case dataset (`tests/eval/eval_dataset.json`) that checks whether tool descriptions route prompts to the right tool, plus guards for annotation and tag completeness.
 
 ```bash
 # Run via pytest
@@ -182,7 +182,7 @@ For tests that require multiple servers:
 async def test_multiserver(dirsrv_multiserver, test_server_names):
     """Test multi-server operations."""
     async with Client(dirsrv_multiserver) as client:
-        result = await client.call_tool("first_look", {})
+        result = await client.call_tool("first_look", {"server_names": test_server_names})
         # Verify all servers are checked
 ```
 
@@ -208,11 +208,11 @@ uv run pytest -x -v -s
 
 ## Continuous Integration
 
-Tests run automatically on pull requests. The CI runs four jobs:
+Pull requests run a Python 3.11, 3.12 and 3.13 matrix for lint, non-live tests, distribution builds, and an installed-wheel stdio smoke test. Four container jobs exercise the integration topologies:
 
 1. **Pytest Tests** - Standard remote connection tests against 3 DS containers
 2. **Local Connection Tests** - Tests run inside a DS container for local/LDAPI access
 3. **Multi-Server Local Tests** - Mixed local + remote server configuration tests
-4. **Offline Mode Tests** - Tests run in a container where DS is never started (verifying offline analysis works without any LDAP connection)
+4. **Offline Mode Tests** - A seed container initializes the instance. A second container opens the same volume with DS stopped and runs the offline tests.
 
 Each job reports failures with container logs for debugging.

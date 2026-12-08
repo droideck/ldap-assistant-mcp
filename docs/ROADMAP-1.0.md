@@ -37,7 +37,7 @@ The package name stays `ldap-assistant-mcp` and the registry identity stays
 the identity ([MCP registry versioning](https://modelcontextprotocol.io/registry/versioning)).
 With a real (if small) OpenLDAP provider, the generic name is honest.
 
-## 2. Current state (verified 2026-08-24)
+## 2. Planning baseline (verified 2026-08-24)
 
 - `v0.5.0` tagged 2026-07-01. `main` carries nine unreleased commits — six substantive
   (`7a4d668`, `c36eb13`, `9aba74c`, `73a569a`, `5017fd9`, `7037137`, oldest first; ~17.5k
@@ -98,48 +98,68 @@ deprecations warn for at least one minor release before removal; removals only a
 ### 4.1 — 0.6.0 "Truthful hardening" (~1–2 focused weeks)
 
 The December review covered all 17 commits from `v0.5.0` through `42d9d71`
-and the pending transport and replication changes. Regression checks cover
+and the transport and replication changes subsequently committed in `af16bf9`. Regression checks cover
 explicit URLs missing a host, absent TLS settings in case evidence,
 supplier-reported update errors, and missing live CI inventories.
 
-- [ ] **Structured review pass** over the six substantive unreleased commits (`7a4d668`,
-      `c36eb13`, `9aba74c`, `73a569a`, `5017fd9`, `7037137`, oldest first), focused on the three breaking behaviors, all
-      privacy-relevant diffs, and the error-contract surface; manually verify the three
-      migration scenarios against a real config. Findings recorded here. (Right-sized
-      replacement for the retired per-task re-review protocol.)
-- [ ] **Planning-doc reconciliation**: this document + `docs/archive/*` committed; `AGENTS.md`
-      durable-sources references fixed; decide the `execute-ldap-assistant-plan` skill's fate
-      (parked pending regeneration against this roadmap — retire or regenerate; its
-      `SKILL.md`, `references/task-contract.md`, and `scripts/validate_execution_state.py`
-      still reference the retired audit paths, and `validate_execution_state.py:1400`
-      hard-fails unless `roadmap.audit_path` names the deleted audit file, so the skill is
-      non-runnable as-is).
-- [ ] **Doc truth pass**: README (49 tools / 9 prompts / 3 resources, operability + case
-      surface, doctor/support-bundle, breaking-changes callout), `dirsrv_mcp/TOOLS.md`
-      (add the operability + case tools, 3 new prompts, `ldap://{server}/config` resource),
-      `openldap_mcp/TOOLS.md` (remove the `servers.json` instructions the provider ignores;
-      document the experimental gate), `docs/DEVELOPMENT.md` architecture tree,
-      `docs/TESTING.md` counts/jobs, `docs/RELEASE.md` stale `server.json` wording.
+- [x] **Breaking-change migrations** were exercised with disposable inventories. Invalid booleans
+      and group/other-readable files containing inline passwords failed validation. Passive
+      `doctor` flagged a remote plaintext SIMPLE bind and accepted the corrected LDAPS configuration.
+- [x] **Structured privacy and error-contract review.** The table below records the changed
+      surfaces, checks and corrections for the six original hardening commits.
+- [x] **Planning documents.** The roadmap and historical audits are tracked, and `AGENTS.md`
+      identifies the durable sources and parks the audit execution skill.
+- [x] **Audit skill decision.** Retire the July task runner for the 1.0 roadmap. All fifteen
+      original tasks are closed. Keep the parked files and templates for historical reference.
+- [x] **Documentation verified.** The README reports 50 default DS tools, the DS reference covers
+      the named config resource, the OpenLDAP guide describes its opt-in and environment setup,
+      and the release guide uses the tracked registry manifest.
+- [x] **Release documentation.** The README covers the upgrade, case and operability workflows,
+      prompts, resources and CLI. The DS reference documents all seven case and operability
+      tools and the three case prompts. The development guide shows the package layout and
+      the testing guide describes the 39-case eval, Python matrix and four container jobs.
 - [x] **Registry manifest** declares all 26 runtime environment variables, marks bind credentials as secret, and validates against the registry schema.
-- [ ] **Release-engineering**: extend `scripts/check-version-consistency.py` to the README
-      badge; resolve or re-affirm the fastmcp constraint drift warning (`fastmcp.json` `<3`
-      vs pyproject `<4`) — decision belongs to the 0.7 fastmcp strategy item, so at minimum
-      align the two files.
-- [ ] **Merge `origin/docker-podman-fix`** (podman support + script hardening + script
-      regression tests) — the release gate runs these scripts.
+- [x] **Release engineering.** The version checker covers the README badge.
+      `fastmcp.json` and `pyproject.toml` both require `fastmcp>=3.4.2,<4`.
+- [x] **Docker and Podman integration.** Commit `42d9d71` has the same stable Git patch ID
+      as `origin/docker-podman-fix` commit `70506c9`. The container-script regression tests passed.
 - [x] **Marker hygiene**: register `replication`, `tls`, `e2e`, `eval_llm`, `openldap` markers
       + `--strict-markers`; add `live` (+`replication`) to `test_replication.py`; add
       `LDAP_MCP_REQUIRE_LIVE=1` fail-loud behavior to CI live jobs so missing
       `LDAP_SERVERS_CONFIG` fails instead of silently skipping; meta-test asserting every
       live-fixture consumer carries `live`.
-- [ ] **SECURITY.md**: add the 0.6.x row; state the 0.5.x end-of-support.
-- [ ] **Housekeeping**: remove stale pre-restructure `__pycache__` shadow dirs under `src/`;
-      triage the 24 local branches; delete root `IMPROVEMENT-PLAN.md` (content archived at
-      `docs/archive/IMPROVEMENT-PLAN-0.5.md`); commit or delete the untracked
-      `scripts/ds-blog-demo.sh` and `scripts/ci-failures.sh` (the 0.7 fixture factory builds
-      on the former) and the remaining untracked root notes.
-- [ ] Version lockstep bump (pyproject, uv.lock, `server.json` (both version fields), CHANGELOG heading, README
-      badge) → pre-tag gates per `docs/RELEASE.md` → tag `v0.6.0` → post-publish verification.
+- [x] **Support policy.** `SECURITY.md` lists 0.6.x as supported and all versions below 0.6 as unsupported.
+- [x] **Checkout housekeeping.** Only the current package directory remains directly under `src/`.
+      Only `main` remains as a local branch. Both helper scripts are tracked and Git reports no untracked root notes.
+- [x] Removed the superseded root plan after comparing its contents with the archival copy.
+- [x] **Version lockstep.** The checker passed for the proposed `v0.6.0` tag across
+      `pyproject.toml`, `uv.lock`, both registry fields, the changelog and the README badge.
+- [x] **Local pre-tag checks.** On the working tree based on `af16bf9`, Python 3.11, 3.12
+      and 3.13 each passed 1,537 non-live tests and an installed-wheel stdio test. An isolated
+      `uvx` client discovered the configured synthetic archive through `list_servers`. Lint,
+      lock, wheel and sdist checks passed, including the registry ownership marker in the wheel.
+- [x] **Container checks.** The local Podman runs passed 138 remote tests, 29 local tests,
+      five mixed-target tests, and 60 offline tests plus five against a stopped instance.
+      The local-only run skipped one mixed-target test, which passed in the mixed run.
+- [ ] Confirm the hosted GitHub Actions checks on the final committed release candidate.
+- [ ] Tag `v0.6.0`, verify publication, and complete the post-publish checks in `docs/RELEASE.md`.
+
+#### Privacy and public error review
+
+| Original change | Review against the 0.6.0 candidate |
+|---|---|
+| `7a4d668` — execution controls | Checked the commit inventory for shipping surfaces. It adds repository instructions, validators and release workflow changes. The distribution includes the Python package and Goose recipe. |
+| `c36eb13` — config, credentials and errors | Traced secret resolution, config serialization, bind refusal, attribute denial, formatted exceptions, debug traceback handling and stderr filtering. The strict-config, secret-denial, privacy and typed-error suites exercise these boundaries. The experimental OpenLDAP provider advertises its separate privacy limitations. |
+| `9aba74c` — diagnostics | Reviewed privacy handling for paginated user/group listings, archive/config results, raw and aggregated logs, index, health, performance and replication findings. The privacy-oracle, log-filter, bounded-result and diagnostic-semantics tests cover these output paths. |
+| `73a569a` — operability and cases | Traced passive and active capability checks, case evidence and packets, doctor and bundle output. Fixed multi-valued monitor data bypassing text redaction. Bundle writes now replace the destination with a completed owner-only file, and CLI messages omit the destination path. |
+| `5017fd9` — test and release tooling | Checked generated inventories, fixture-script output, workflow test gates and distribution inputs. Fixture help and completion output no longer print bind passwords. The local test inventory refers to the password environment variable. |
+| `7037137` — follow-up fixes | Reviewed credential-like attribute handling, config and archive sanitizers, error logging, case evidence references and diagnostic failure reporting. Tested both privacy settings for nested monitor evidence and verified that a failed bundle replacement preserves the previous report. |
+
+The standard error formatter retains `type`, `error`, `error_code`, `category` and
+`retryable`, plus mode alternatives where available. Tests cover unknown servers,
+connection failures, privacy refusals, unexpected failures, middleware timeouts and
+oversized responses. Clients must also handle protocol-level MCP errors and legacy
+tool-specific results. The common output schema remains a 0.7 milestone.
 
 ### 4.2 — 0.6.x hardening series
 
@@ -404,7 +424,8 @@ class.
 | 2 | 2026-08-24 | OpenLDAP at 1.0 | Live provider with a small set of **basic, correct, useful read-only tools**, mirroring 389 DS where semantics genuinely match; migration assessment deferred post-1.0 |
 | 3 | 2026-08-24 | Write mode | No commitment; investigation task in 0.7 (§7); 1.0 read-only by construction |
 | 4 | 2026-08-24 | Remote MCP | Opt-in **single-tenant** streamable-HTTP ships by 1.0 (loopback default, token auth required off-loopback); multi-tenant post-1.0 |
-| — | open | Coverage threshold (default 85%), LLM-judge model + nightly cost cap, `execute-ldap-assistant-plan` skill retire-vs-regenerate | — |
+| 5 | 2026-12-08 | Audit workflow after T001–T015 | Retire the July runner for the 1.0 roadmap and retain the parked material for reference |
+| — | open | Coverage threshold (default 85%), LLM-judge model + nightly cost cap | — |
 
 ## Appendix A — Remote-transport threat-model checklist (0.9 gate)
 
@@ -453,6 +474,8 @@ class.
 ## Revision log
 
 - **2026-12-08** — Recorded 0.6.0 review coverage, registry validation and live test collection checks.
+  Closed the privacy review and release documentation items, retired the July audit runner for
+  1.0, and verified the updated working tree across the Python matrix and four container jobs.
 
 - **2026-11-06** — Added the optional local metrics pilot track. This is
   separate from LLM scenario calibration and does not change release gates.
