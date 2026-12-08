@@ -2,11 +2,11 @@
 
 All notable changes to LDAP Assistant MCP will be documented in this file.
 
-## [0.6.0] - 2026-12-06
+## [0.6.0] - 2026-12-08
 
-Broad hardening pass across diagnostic truthfulness, security and privacy,
-log handling, release safety, and the support-case and operability surfaces.
-Highlights:
+This release makes LDAP target selection explicit in multi-server inventories,
+reports missing evidence in diagnostic results, and adds tools for investigating
+slow searches and collecting support cases.
 
 ### Multi-source investigations
 
@@ -24,8 +24,10 @@ Highlights:
   lag unknown. The healthcheck skips lib389's consumer agreement probe.
   Single-source defaults and archive-only batch collection remain available.
 
-### Archive slow-search investigations
+### SOS report investigations
 
+- When a case contains several SOS reports, point `archive_path` at one report.
+  If that report contains multiple 389 DS instances, select one with `instance_name`.
 - `investigate_slow_searches` and the `slow-searches` CLI summarize timed operations from archive logs. The packaged Goose recipe exposes the investigation through a one-tool archive profile.
 
 ### Optional local metrics
