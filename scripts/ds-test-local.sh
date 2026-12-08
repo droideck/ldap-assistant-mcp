@@ -28,7 +28,7 @@ Usage: scripts/ds-test-local.sh [options]
 
 Options:
   --image <image>          Directory Server image (default: "$DS_IMAGE")
-  --password <password>    Directory Manager password (default: "$DS_PASSWORD")
+  --password <password>    Directory Manager password for the test instances
   --base-dn <dn>           Base DN (default: "$DS_BASE_DN")
   --no-clean               Skip removing existing containers
   --force-clean            Remove existing containers even if they were not
@@ -172,7 +172,7 @@ echo "[$STEP/$TOTAL_STEPS] Generating tests-local-servers.json inside container.
       \"ldap_url\": \"ldap://localhost:3389\",
       \"base_dn\": \"$DS_BASE_DN\",
       \"bind_dn\": \"cn=Directory Manager\",
-      \"bind_password\": \"$DS_PASSWORD\",
+      \"bind_password_env\": \"LDAP_BIND_PASSWORD\",
       \"provider_type\": \"389ds\",
       \"is_local\": true,
       \"serverid\": \"localhost\"
@@ -182,7 +182,8 @@ echo "[$STEP/$TOTAL_STEPS] Generating tests-local-servers.json inside container.
       \"ldap_url\": \"ldap://ds-local-2:3389\",
       \"base_dn\": \"$DS_BASE_DN\",
       \"bind_dn\": \"cn=Directory Manager\",
-      \"bind_password\": \"$DS_PASSWORD\",
+      \"bind_password_env\": \"LDAP_BIND_PASSWORD\",
+      \"allow_insecure_plaintext\": true,
       \"provider_type\": \"389ds\",
       \"is_local\": false
     }
@@ -310,6 +311,7 @@ echo "  ${DS_CLI} exec -it ds-local-1 bash"
 echo "  cd /mcp"
 echo "  export LDAP_SERVERS_CONFIG=/tmp/tests-local-servers.json"
 echo "  export LDAP_IS_LOCAL=true"
+echo '  export LDAP_BIND_PASSWORD="$DS_DM_PASSWORD"'
 echo "  export LDAP_SERVERID=localhost"
 echo "  python3 -m pytest tests/dirsrv_mcp/test_local_connection.py -v -s"
 

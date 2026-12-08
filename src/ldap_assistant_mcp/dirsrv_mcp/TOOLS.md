@@ -1,6 +1,6 @@
 # 389 Directory Server Tools Reference
 
-Complete reference for all 389 DS MCP tools (42 tools, 6 prompts, 2 resources).
+The default 389 DS provider registers 50 tools, nine prompts, and three configuration resource forms.
 
 This documentation covers the `dirsrv_mcp` provider which uses [lib389](https://lib389.readthedocs.io/) for 389 Directory Server operations.
 
@@ -25,6 +25,23 @@ contacts LDAP. See [metrics configuration and methodology](../../../docs/METRICS
   directory diagnostics remain read-only.
 
 ## Health & Diagnostics
+
+### MCP service checks
+
+| Tool | When to use it |
+|---|---|
+| `service_liveness()` | Check that the MCP process responds. Returns uptime, version, and configured server count without opening a directory connection. |
+| `service_readiness(check_reachability=False, server_names=None)` | Check configuration and registration. Returns `ready`, `degraded`, or `not_ready` with reasons. For active checks in a multi-source live inventory, name the servers to probe. |
+| `get_capabilities(server_name=None, check_reachability=False)` | Inspect modes, privacy restrictions and tool availability before selecting a diagnostic. For an active probe, select a single target in a multi-source live inventory. |
+
+### Support case workflow
+
+| Tool | Inputs and evidence |
+|---|---|
+| `inspect_log_coverage(server_name=None, include_rotated=True)` | Inspect log families, byte counts and parseable time spans on a local, offline or archive source. |
+| `collect_case_snapshot(server_names=None, focus="general")` | Collect evidence from up to 25 sources. Choose `general`, `logs`, or `config`. Pass explicit aliases for multi-source collections that include live servers. Check source and probe status before drawing conclusions. |
+| `correlate_incident_window(server_name=None, time_range="last 24h", bucket_minutes=15)` | Correlate error, access and audit signals on sources with file access. Buckets span 1–1,440 minutes. Relative windows on archives end at the last observed timestamp. |
+| `render_case_packet(snapshot, audience="support")` | Pass the result of `collect_case_snapshot` to render Markdown for `customer`, `support`, or `engineering`. The renderer checks evidence references without contacting a server. |
 
 ### server_health()
 
@@ -985,3 +1002,6 @@ Prompts provide guided multi-step investigation workflows.
 | `daily_health_check()` | Comprehensive daily health check workflow |
 | `troubleshoot_connectivity()` | Guided connectivity troubleshooting session |
 | `archive_investigation()` | Guided SOS report / archive analysis session |
+| `intake_389ds_support_case(symptom)` | Select sources and collect initial evidence for the reported symptom |
+| `build_389ds_incident_timeline(incident_window)` | Check log coverage and correlate signals within the incident window |
+| `prepare_389ds_escalation(ask)` | Prepare an evidence-linked handoff for the requested escalation |

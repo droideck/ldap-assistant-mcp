@@ -181,6 +181,11 @@ def test_help_does_not_require_a_container_runtime(tmp_path: Path) -> None:
 
     assert dev.returncode == 0
     assert offline.returncode == 0
+    marker = "fixture-only-help-marker"
+    for script in ("ds-test.sh", "ds-test-local.sh"):
+        help_result = _run_script(SCRIPTS_DIR / script, "--password", marker, "--help", env=env)
+        assert help_result.returncode == 0
+        assert marker not in help_result.stdout + help_result.stderr
 
 
 def test_docker_is_the_deterministic_default(tmp_path: Path) -> None:

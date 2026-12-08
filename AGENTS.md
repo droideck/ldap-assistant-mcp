@@ -6,6 +6,8 @@ Work on this repository as a support-grade diagnostic product. Favor truthful ev
 
 The audit-task control plane (`$execute-ldap-assistant-plan`, `docs/implementation/tasks/`, `docs/implementation/ROADMAP.json`) is **parked**: audit tasks T001–T015 are implemented and their machinery was retired with the July 2026 history reshape. Do not invoke the skill unless it has been regenerated against `docs/ROADMAP-1.0.md` and a specific task packet is supplied. `docs/implementation/templates/` remains available for authoring future task packets.
 
+For the 1.0 roadmap, the release decision is to retire the July audit workflow. Its parked files and templates remain available as historical references. Any future execution skill needs its own contract for the roadmap it serves.
+
 ## Durable sources
 
 Use each source for its declared purpose:

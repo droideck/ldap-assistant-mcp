@@ -4,7 +4,7 @@ This guide covers setting up your development environment for LDAP Assistant MCP
 
 ## Prerequisites
 
-- Python 3.13+
+- Python 3.11+ (CI tests 3.11, 3.12 and 3.13)
 - `uv` package manager
 - Docker 20.10+ or Podman
 - 389 Directory Server or OpenLDAP (via containers or local install)
@@ -210,16 +210,18 @@ The project uses a **modular server architecture**:
 
 ```
 ldap-assistant-mcp/
-├── src/
-│   ├── ldap_assistant_mcp/  # Base LDAP Assistant server + config dataclasses
-│   ├── dirsrv_mcp/          # 389 DS implementation
-│   │   ├── tools/           # Tool modules (health, config, indexes, logs, archive, ...)
-│   │   ├── archive/         # Archive mode (loader, stub, healthcheck parser)
-│   │   └── tests/           # Test suite
-│   ├── openldap_mcp/        # OpenLDAP implementation
-│   ├── lib/                 # Shared utilities
-│   └── config/              # Configuration management
-├── src/ldap_assistant_mcp/main.py              # FastMCP entry point + server factory
+├── src/ldap_assistant_mcp/
+│   ├── main.py              # CLI and FastMCP server factory
+│   ├── core.py              # Shared server and configuration types
+│   ├── config/              # Inventory loader
+│   ├── dirsrv_mcp/
+│   │   ├── tools/           # 389 DS diagnostics and support cases
+│   │   └── archive/         # SOS loader, instance stub and healthcheck parser
+│   ├── openldap_mcp/        # Experimental provider
+│   ├── lib/                 # Shared privacy and result handling
+│   └── metrics/             # Optional local activity collection
+├── tests/                   # Provider, shared-library, metrics and eval suites
+├── recipes/                 # Packaged Goose recipes
 └── fastmcp.json             # Declarative runtime config for fastmcp CLI
 ```
 

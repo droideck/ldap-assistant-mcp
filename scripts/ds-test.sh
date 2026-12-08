@@ -28,7 +28,7 @@ Usage: scripts/ds-test.sh [options]
 
 Options:
   --image <image>          Directory Server image (default: "$DS_IMAGE")
-  --password <password>    Directory Manager password (default: "$DS_PASSWORD")
+  --password <password>    Directory Manager password for the test instances
   --base-dn <dn>           Base DN (default: "$DS_BASE_DN")
   --skip-seed              Skip adding example test data
   --no-clean               Skip removing existing containers
@@ -48,7 +48,6 @@ Creates ${#TEST_SERVERS[@]} test containers:
 All containers use:
   Base DN:   $DS_BASE_DN
   Bind DN:   cn=Directory Manager
-  Password:  $DS_PASSWORD
 
 Environment variables exported (for running pytest separately):
   LDAP_SERVERS_CONFIG  Path to tests-servers.json
@@ -152,7 +151,9 @@ STEP=$((STEP + 1))
 
 # Step 3: Generate test servers.json
 echo "[$STEP/$TOTAL_STEPS] Generating tests-servers.json..."
-cat > "$REPO_ROOT/tests-servers.json" <<EOF
+inventory_tmp=$(mktemp "$REPO_ROOT/.tests-servers.XXXXXXXX")
+trap 'rm -f "$inventory_tmp"' EXIT
+cat > "$inventory_tmp" <<EOF
 {
   "servers": [
     {
@@ -182,7 +183,8 @@ cat > "$REPO_ROOT/tests-servers.json" <<EOF
   ]
 }
 EOF
-chmod 600 "$REPO_ROOT/tests-servers.json"
+mv -f "$inventory_tmp" "$REPO_ROOT/tests-servers.json"
+trap - EXIT
 STEP=$((STEP + 1))
 
 # Step 4: Seed test data
@@ -380,4 +382,4 @@ echo "  export LDAP_SERVERS_CONFIG=\"$REPO_ROOT/tests-servers.json\""
 echo "  export LDAP_URL=\"ldap://localhost:33891\""
 echo "  export LDAP_BASE_DN=\"$DS_BASE_DN\""
 echo "  export LDAP_BIND_DN=\"cn=Directory Manager\""
-echo "  export LDAP_BIND_PASSWORD=\"$DS_PASSWORD\""
+echo '  export LDAP_BIND_PASSWORD="$DS_PASSWORD"  # use the password chosen for these fixtures'

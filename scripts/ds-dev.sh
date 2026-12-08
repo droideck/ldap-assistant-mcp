@@ -51,7 +51,6 @@ Dev environment configuration:
   Servers:     ${#SERVERS[@]} instances with multi-supplier replication
   Base DN:     $DS_BASE_DN
   Bind DN:     cn=Directory Manager
-  Password:    $DS_PASSWORD
   Sample data: $NUM_USERS users, $NUM_GROUPS groups, locked users
 
 Servers created:
@@ -382,10 +381,13 @@ create_server() {
   echo "  $name is ready"
 }
 
-generate_servers_json() {
+generate_servers_json() (
   echo "Generating servers.json..."
 
-  cat > "$REPO_ROOT/servers.json" <<EOF
+  local inventory_tmp
+  inventory_tmp=$(mktemp "$REPO_ROOT/.dev-servers.XXXXXXXX")
+  trap 'rm -f "$inventory_tmp"' EXIT
+  cat > "$inventory_tmp" <<EOF
 {
   "servers": [
     {
@@ -416,9 +418,10 @@ generate_servers_json() {
 }
 EOF
 
-  chmod 600 "$REPO_ROOT/servers.json"
+  mv -f "$inventory_tmp" "$REPO_ROOT/servers.json"
+  trap - EXIT
   echo "  Created servers.json (chmod 600)"
-}
+)
 
 create_all() {
   echo "Creating ${#SERVERS[@]} dev DS containers with replication..."
@@ -472,7 +475,6 @@ create_all() {
   echo "  servers.json created in project root"
   echo "  Base DN:   $DS_BASE_DN"
   echo "  Bind DN:   cn=Directory Manager"
-  echo "  Password:  $DS_PASSWORD"
   echo ""
   echo "Additional commands:"
   echo "  scripts/ds-dev.sh generate   # Generate more activity"

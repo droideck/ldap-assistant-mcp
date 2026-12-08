@@ -491,10 +491,13 @@ class TestSupportBundleCLI:
             mode=0o600,  # inline bind_password requires owner-only config
         )
         out = tmp_path / "bundle.json"
+        out.write_text("previous report")
+        out.chmod(0o644)
         with patch.dict(os.environ, {"LDAP_SERVERS_CONFIG": ""}):
             with pytest.raises(SystemExit) as excinfo:
                 main(["support-bundle", "--config", str(cfg), "--output", str(out)])
         assert excinfo.value.code == 0
+        assert str(out) not in capsys.readouterr().out
         st = os.stat(out)
         assert stat.S_IMODE(st.st_mode) == 0o600
         text = out.read_text()
@@ -518,6 +521,18 @@ class TestSupportBundleCLI:
                 main(["support-bundle", "--config", str(cfg), "--output", str(out)])
         assert excinfo.value.code == 1
         assert not out.exists()
+
+    def test_bundle_write_failure_preserves_previous_report(self, tmp_path, capsys):
+        cfg = _write_config(tmp_path, {"servers": [{"name": "fixture", "hostname": "localhost",
+                                                     "auth_method": "anonymous"}]})
+        out = tmp_path / "private-case-name.json"
+        out.write_text("previous report")
+        with patch("ldap_assistant_mcp.main.os.replace", side_effect=OSError(str(out))):
+            with pytest.raises(SystemExit) as excinfo:
+                main(["support-bundle", "--config", str(cfg), "--output", str(out)])
+        assert excinfo.value.code == 2
+        assert out.read_text() == "previous report"
+        assert "private-case-name" not in capsys.readouterr().err
 
     def test_bundle_refuses_leaky_server_name(self, tmp_path):
         # A server *named* after its hostname would leak via the fingerprint;
