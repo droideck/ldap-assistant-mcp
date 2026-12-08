@@ -2,8 +2,8 @@
 
 <!-- mcp-name: io.github.droideck/ldap-assistant-mcp -->
 
-[![Version](https://img.shields.io/badge/version-0.6.0-blue.svg)](CHANGELOG.md)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.6.0-blue.svg)](https://github.com/droideck/ldap-assistant-mcp/blob/main/CHANGELOG.md)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/droideck/ldap-assistant-mcp/blob/main/LICENSE)
 
 > **Beta** — read-only 389 Directory Server diagnostics, suitable for evaluation and internal troubleshooting. Tool schemas, output formats, and configuration fields may still change before 1.0.0.
 
@@ -21,7 +21,7 @@ It answers with prioritized findings (severity, impact, remediation) from 50 rea
 
 ### Prerequisites
 
-- Linux (primary) or macOS. Windows is not supported natively (python-ldap has no official Windows wheels) — use WSL2 (see the [install playbook](docs/playbooks/install-troubleshooting.md#windows-and-wsl2))
+- Linux (primary) or macOS. Windows is not supported natively (python-ldap has no official Windows wheels) — use WSL2 (see the [install playbook](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/install-troubleshooting.md#windows-and-wsl2))
 - Python 3.11+ (CI tests 3.11, 3.12 and 3.13)
 - [`uv`](https://docs.astral.sh/uv/) package manager
 - MCP client (Claude Desktop, Claude Code, Cursor, Gemini CLI, etc.)
@@ -44,7 +44,7 @@ It answers with prioritized findings (severity, impact, remediation) from 50 rea
   export CPPFLAGS="-I$(brew --prefix openldap)/include"
   ```
 
-Anything failing during install? → [Installation troubleshooting playbook](docs/playbooks/install-troubleshooting.md)
+Anything failing during install? → [Installation troubleshooting playbook](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/install-troubleshooting.md)
 
 ### From PyPI (recommended)
 
@@ -78,11 +78,11 @@ uv pip install -e .[dev]
 fastmcp install claude-desktop fastmcp.json   # or: fastmcp install claude-code fastmcp.json
 ```
 
-Then set `LDAP_SERVERS_CONFIG` in the generated client entry as above. See the [Development Guide](docs/DEVELOPMENT.md) for test containers and architecture.
+Then set `LDAP_SERVERS_CONFIG` in the generated client entry as above. See the [Development Guide](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/DEVELOPMENT.md) for test containers and architecture.
 
 ## Configure your servers
 
-**Upgrading from 0.5.x.** Run `ldap-assistant-mcp --check-config` against your inventory before restarting your client. Unknown keys, invalid booleans, empty inventories, and conflicting URL settings now fail validation. Use LDAPS for a remote password bind. For a local 389 DS socket, set `is_local`, `use_ldapi`, and `serverid` and omit the URL. Restrict an inventory containing an inline password to its owner (`chmod 600`) or use secret indirection. Multi-source clients should discover aliases with `list_servers` and pass the intended targets explicitly. See the [0.6.0 migration notes](CHANGELOG.md#migration-notes).
+**Upgrading from 0.5.x.** Run `ldap-assistant-mcp --check-config` against your inventory before restarting your client. Unknown keys, invalid booleans, empty inventories, and conflicting URL settings now fail validation. Use LDAPS for a remote password bind. For a local 389 DS socket, set `is_local`, `use_ldapi`, and `serverid` and omit the URL. Restrict an inventory containing an inline password to its owner (`chmod 600`) or use secret indirection. Multi-source clients should discover aliases with `list_servers` and pass the intended targets explicitly. See the [0.6.0 migration notes](https://github.com/droideck/ldap-assistant-mcp/blob/main/CHANGELOG.md#migration-notes).
 
 Create a `servers.json` with your LDAP server(s). **Note:** the `name` field is never redacted in privacy mode — it is passed as-is to AI agents so they can reference servers across tool calls. Do not put hostnames, IPs, or other private information in server names.
 
@@ -175,7 +175,7 @@ When privacy mode is enabled (default):
 
 - **Local metrics are opt-in.** Collection is disabled by default. When enabled,
   content-free activity records and optional feedback stay in an explicitly
-  configured local JSONL file. Nothing is uploaded. See [Metrics](docs/METRICS.md).
+  configured local JSONL file. Nothing is uploaded. See [Metrics](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/METRICS.md).
 - **Everything runs locally.** Directory data is read from your LDAP servers, local instances, or archive files and returned only to your MCP client — which forwards tool results to whatever LLM you have configured. Privacy mode (on by default) redacts sensitive values before they leave the server process.
 - **Credentials** stay in your local `servers.json` / environment variables; they are never included in tool output and tool errors are sanitized.
 
@@ -184,7 +184,7 @@ When privacy mode is enabled (default):
 | You want | Ask / use | Behind it |
 |----------|-----------|-----------|
 | A health overview of everything | *"What's wrong with my directory servers?"* | `first_look` |
-| An SOS report summarized | *"Analyze the sos-report archive"* or the `archive_investigation` prompt | `analyze_archive` → [archive playbook](docs/playbooks/archive-sos.md) |
+| An SOS report summarized | *"Analyze the sos-report archive"* or the `archive_investigation` prompt | `analyze_archive` → [archive playbook](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/archive-sos.md) |
 | To know which tool fits a goal | the `tool_navigator` prompt | tool map for a stated goal |
 | Guided replication triage | the `diagnose_replication` prompt | replication tool sequence |
 | Guided performance triage | the `performance_investigation` prompt | performance tool sequence |
@@ -192,14 +192,14 @@ When privacy mode is enabled (default):
 
 **Playbooks** (symptom → tools → what they can't know → how to verify by hand):
 
-- [Summarize an SOS report before opening the case](docs/playbooks/archive-sos.md)
-- [Count slow searches in an archive from the command line](docs/playbooks/archive-sos.md#investigate-slow-searches-from-the-command-line)
-- [Run the one-tool archive profile with Goose](docs/playbooks/archive-sos.md#investigate-slow-searches-with-goose)
-- [Installation troubleshooting](docs/playbooks/install-troubleshooting.md)
+- [Summarize an SOS report before opening the case](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/archive-sos.md)
+- [Count slow searches in an archive from the command line](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/archive-sos.md#investigate-slow-searches-from-the-command-line)
+- [Run the one-tool archive profile with Goose](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/archive-sos.md#investigate-slow-searches-with-goose)
+- [Installation troubleshooting](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/install-troubleshooting.md)
 
 ## Tools by group
 
-50 read-only tools — full reference with parameters in [TOOLS.md](src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md).
+50 read-only tools — full reference with parameters in [TOOLS.md](https://github.com/droideck/ldap-assistant-mcp/blob/main/src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md).
 
 | Group | Tools | Highlights |
 |-------|-------|-----------|
@@ -215,7 +215,7 @@ When privacy mode is enabled (default):
 | Operability | `service_liveness`, `service_readiness`, `get_capabilities` | Check the MCP process, validate configuration, and discover which tools can run on each source |
 | Support cases | `inspect_log_coverage`, `collect_case_snapshot`, `correlate_incident_window`, `render_case_packet` | Check log time spans, collect evidence, correlate events and render a case packet |
 
-The 389 DS provider offers nine prompts. For support work, start with `intake_389ds_support_case(symptom)`, investigate a time range with `build_389ds_incident_timeline(incident_window)`, and prepare a handoff with `prepare_389ds_escalation(ask)`. The [prompt reference](src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md#prompts) lists all nine.
+The 389 DS provider offers nine prompts. For support work, start with `intake_389ds_support_case(symptom)`, investigate a time range with `build_389ds_incident_timeline(incident_window)`, and prepare a handoff with `prepare_389ds_escalation(ask)`. The [prompt reference](https://github.com/droideck/ldap-assistant-mcp/blob/main/src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md#prompts) lists all nine.
 
 Three resource forms expose live configuration. Use `config://config-all` or `config://config-attribute/{attribute}` for a single configured server and `ldap://{server_name}/config` for a named server. Credential fields are withheld in both privacy modes.
 
@@ -255,13 +255,13 @@ Single-server fallback (used only when `LDAP_SERVERS_CONFIG` is not set):
 
 | Symptom | Cause / Fix |
 |---------|-------------|
-| `python-ldap` fails to build during install | Missing system headers — see the [install playbook](docs/playbooks/install-troubleshooting.md#python-ldap-build-failures) |
-| Tools report a default `localhost` server instead of your config | `LDAP_SERVERS_CONFIG` not set or not loadable in the MCP client config — see [servers.json path resolution](docs/playbooks/install-troubleshooting.md#serversjson-path-resolution) |
+| `python-ldap` fails to build during install | Missing system headers — see the [install playbook](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/install-troubleshooting.md#python-ldap-build-failures) |
+| Tools report a default `localhost` server instead of your config | `LDAP_SERVERS_CONFIG` not set or not loadable in the MCP client config — see [servers.json path resolution](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/install-troubleshooting.md#serversjson-path-resolution) |
 | `list_*` tools return only counts; `ldap_search`/`get_user_details` refuse to run | That's privacy mode (default, working as intended) — see [Privacy Mode](#privacy-mode) |
 | "requires a running server with a live LDAP connection" errors | The target is an offline/archive server — the error message lists the tools that do work there |
 | LDAPI connection fails for a local server | Check `serverid` has no `slapd-` prefix and the instance socket exists |
 
-No LDAP server to test against? The [Development Guide](docs/DEVELOPMENT.md) spins up test containers with Docker or Podman.
+No LDAP server to test against? The [Development Guide](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/DEVELOPMENT.md) spins up test containers with Docker or Podman.
 
 ## Limitations
 
@@ -275,19 +275,19 @@ No LDAP server to test against? The [Development Guide](docs/DEVELOPMENT.md) spi
 
 | Document | Description |
 |----------|-------------|
-| [Changelog](CHANGELOG.md) | Version history and release notes |
-| [Archive / SOS playbook](docs/playbooks/archive-sos.md) | Summarize an SOS report before opening the case |
-| [Install playbook](docs/playbooks/install-troubleshooting.md) | python-ldap builds, WSL2, uvx, config path resolution |
-| [Development Guide](docs/DEVELOPMENT.md) | Dev environment setup, configuration, architecture |
-| [Testing Guide](docs/TESTING.md) | Running and writing tests |
-| [Contributing Guide](docs/CONTRIBUTING.md) | How to contribute |
-| [Release Checklist](docs/RELEASE.md) | How releases are cut and verified |
-| [389 DS Tools](src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md) | 389 Directory Server tools reference |
-| [OpenLDAP Tools](src/ldap_assistant_mcp/openldap_mcp/TOOLS.md) | OpenLDAP tools reference (experimental, opt-in only) |
+| [Changelog](https://github.com/droideck/ldap-assistant-mcp/blob/main/CHANGELOG.md) | Version history and release notes |
+| [Archive / SOS playbook](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/archive-sos.md) | Summarize an SOS report before opening the case |
+| [Install playbook](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/playbooks/install-troubleshooting.md) | python-ldap builds, WSL2, uvx, config path resolution |
+| [Development Guide](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/DEVELOPMENT.md) | Dev environment setup, configuration, architecture |
+| [Testing Guide](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/TESTING.md) | Running and writing tests |
+| [Contributing Guide](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/CONTRIBUTING.md) | How to contribute |
+| [Release Checklist](https://github.com/droideck/ldap-assistant-mcp/blob/main/docs/RELEASE.md) | How releases are cut and verified |
+| [389 DS Tools](https://github.com/droideck/ldap-assistant-mcp/blob/main/src/ldap_assistant_mcp/dirsrv_mcp/TOOLS.md) | 389 Directory Server tools reference |
+| [OpenLDAP Tools](https://github.com/droideck/ldap-assistant-mcp/blob/main/src/ldap_assistant_mcp/openldap_mcp/TOOLS.md) | OpenLDAP tools reference (experimental, opt-in only) |
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). Built on [lib389](https://pypi.org/project/lib389/) (the official 389 Directory Server administration library) and [FastMCP](https://gofastmcp.com).
+[GPL-3.0-or-later](https://github.com/droideck/ldap-assistant-mcp/blob/main/LICENSE). Built on [lib389](https://pypi.org/project/lib389/) (the official 389 Directory Server administration library) and [FastMCP](https://gofastmcp.com).
 
 ## References
 
