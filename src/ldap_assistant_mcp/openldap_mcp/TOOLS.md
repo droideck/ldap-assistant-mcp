@@ -38,22 +38,19 @@ The following tools are planned for the OpenLDAP provider:
 
 ## Configuration
 
-To use the OpenLDAP provider, you must set the environment variable `LDAP_PROVIDER=openldap` — the default provider is `dirsrv` (see `src/ldap_assistant_mcp/main.py`). Then set `provider_type` to `openldap` in your `servers.json`:
+Configure the experimental provider through its single-server environment settings.
+For example, to connect anonymously to a local test directory, run
 
-```json
-{
-  "servers": [
-    {
-      "name": "openldap-server",
-      "ldap_url": "ldap://localhost:389",
-      "base_dn": "dc=example,dc=com",
-      "bind_dn": "cn=admin,dc=example,dc=com",
-      "bind_password": "secret",
-      "provider_type": "openldap"
-    }
-  ]
-}
+```sh
+export LDAP_PROVIDER=openldap
+export LDAP_MCP_EXPERIMENTAL_OPENLDAP=true
+export LDAP_URL=ldap://localhost:389
+export LDAP_AUTH_METHOD=anonymous
+ldap-assistant-mcp
 ```
+
+For an authenticated remote connection, set an `ldaps://` URL, `LDAP_AUTH_METHOD=simple`,
+`LDAP_BIND_DN`, and `LDAP_BIND_PASSWORD_FILE`. Certificate verification is enabled by default.
 
 ## Contributing
 

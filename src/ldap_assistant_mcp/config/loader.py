@@ -11,6 +11,7 @@ from ldap_assistant_mcp.core import (
     LDAPAuthMethod,
     LDAPServerConfig,
     MCPSettings,
+    UnsupportedLDAPSocketURL,
     env_strict_bool,
     parse_strict_bool,
     resolve_bind_password,
@@ -315,7 +316,7 @@ _KNOWN_SERVER_KEYS = frozenset(
 )
 
 # URL schemes accepted in ldap_url / LDAP_URL.
-_SUPPORTED_URL_SCHEMES = ("ldap", "ldaps", "ldapi")
+_SUPPORTED_URL_SCHEMES = ("ldap", "ldaps")
 
 
 def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = None) -> LDAPServerConfig:
@@ -345,6 +346,7 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
 
     is_offline = _coerce_bool(data.get("is_offline", False), field="is_offline")
     is_archive = _coerce_bool(data.get("is_archive", False), field="is_archive")
+    use_ldapi = _coerce_bool(data.get("use_ldapi", False), field="use_ldapi")
     archive_path = _expand_path(data.get("archive_path"), base_dir)
     config_path_override = _expand_path(data.get("config_path"), base_dir)
     logs_path_override = _expand_path(data.get("logs_path"), base_dir)
@@ -380,58 +382,50 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
         if parsed.username is not None or parsed.password is not None:
             raise ValueError("ldap_url must not contain credentials. Configure bind credentials separately.")
         scheme = (parsed.scheme or "").lower()
+        if scheme == "ldapi":
+            raise UnsupportedLDAPSocketURL()
         if scheme not in _SUPPORTED_URL_SCHEMES:
             raise ValueError(
                 f"Server '{server_label}': unsupported scheme {parsed.scheme!r} "
-                f"in ldap_url {url_value!r}. Supported schemes: ldap://, "
-                "ldaps://, ldapi:// (StartTLS is not yet supported)."
+                f"in ldap_url {url_value!r}. Supported schemes: ldap:// and "
+                "ldaps:// (StartTLS is not yet supported)."
             )
-        if scheme == "ldapi":
-            if use_ssl:
+        if not parsed.hostname:
+            raise ValueError(
+                f"Server '{server_label}': ldap_url {url_value!r} has no "
+                f"hostname (expected e.g. '{scheme}://host:port')."
+            )
+        url_ssl = scheme == "ldaps"
+        if use_ssl is not None and use_ssl != url_ssl:
+            raise ValueError(
+                f"Server '{server_label}': use_ssl={str(use_ssl).lower()} "
+                f"conflicts with the {scheme}:// scheme of ldap_url "
+                f"{url_value!r}. The URL is authoritative — remove use_ssl "
+                "or make it match (ldap:// = false, ldaps:// = true)."
+            )
+        if hostname is not None and hostname != parsed.hostname:
+            raise ValueError(
+                f"Server '{server_label}': hostname {hostname!r} conflicts "
+                f"with the host in ldap_url {url_value!r}. Remove one of them."
+            )
+        if port is not None and parsed.port is not None:
+            try:
+                explicit_port = int(port)
+            except (TypeError, ValueError):
+                explicit_port = None  # invalid port raises below
+            if explicit_port is not None and explicit_port != parsed.port:
                 raise ValueError(
-                    f"Server '{server_label}': use_ssl=true conflicts with the "
-                    f"ldapi:// URL {url_value!r} — LDAPI is a Unix socket and "
-                    "does not use TLS."
+                    f"Server '{server_label}': port {port!r} conflicts with "
+                    f"the port in ldap_url {url_value!r}. Remove one of them."
                 )
-            if hostname is None:
-                hostname = parsed.hostname or "localhost"
-        else:
-            if not parsed.hostname:
-                raise ValueError(
-                    f"Server '{server_label}': ldap_url {url_value!r} has no "
-                    f"hostname (expected e.g. '{scheme}://host:port')."
-                )
-            url_ssl = scheme == "ldaps"
-            if use_ssl is not None and use_ssl != url_ssl:
-                raise ValueError(
-                    f"Server '{server_label}': use_ssl={str(use_ssl).lower()} "
-                    f"conflicts with the {scheme}:// scheme of ldap_url "
-                    f"{url_value!r}. The URL is authoritative — remove use_ssl "
-                    "or make it match (ldap:// = false, ldaps:// = true)."
-                )
-            if hostname is not None and hostname != parsed.hostname:
-                raise ValueError(
-                    f"Server '{server_label}': hostname {hostname!r} conflicts "
-                    f"with the host in ldap_url {url_value!r}. Remove one of them."
-                )
-            if port is not None and parsed.port is not None:
-                try:
-                    explicit_port = int(port)
-                except (TypeError, ValueError):
-                    explicit_port = None  # invalid port raises below
-                if explicit_port is not None and explicit_port != parsed.port:
-                    raise ValueError(
-                        f"Server '{server_label}': port {port!r} conflicts with "
-                        f"the port in ldap_url {url_value!r}. Remove one of them."
-                    )
-            hostname = parsed.hostname
-            use_ssl = url_ssl
-            if port is None:
-                port = parsed.port or (636 if url_ssl else 389)
+        hostname = parsed.hostname
+        use_ssl = url_ssl
+        if port is None:
+            port = parsed.port or (636 if url_ssl else 389)
 
     if hostname is None:
-        if is_offline or is_archive:
-            hostname = "localhost" if is_offline else "archive"
+        if is_offline or is_archive or use_ldapi:
+            hostname = "archive" if is_archive else "localhost"
         else:
             raise KeyError("Server definition must include either hostname or ldap_url")
 
@@ -477,7 +471,6 @@ def _server_config_from_dict(data: Dict[str, Any], base_dir: Optional[str] = Non
     # Local instance support
     is_local = _coerce_bool(data.get("is_local", False), field="is_local")
     serverid = data.get("serverid")
-    use_ldapi = _coerce_bool(data.get("use_ldapi", False), field="use_ldapi")
 
     # Offline mode implies is_local
     if is_offline:

@@ -110,6 +110,7 @@ jobs:
 
       - name: Run pytest
         env:
+          LDAP_MCP_REQUIRE_LIVE: "1"
           LDAP_SERVERS_CONFIG: ${{ github.workspace }}/tests-servers.json
           LDAP_URL: "ldap://localhost:33891"
           LDAP_BASE_DN: "dc=test,dc=com"
@@ -243,6 +244,7 @@ jobs:
       - name: Run local connection tests
         run: |
           docker exec \
+            -e LDAP_MCP_REQUIRE_LIVE=1 \
             -e LDAP_SERVERS_CONFIG=/tmp/tests-local-servers.json \
             -e LDAP_URL="ldap://localhost:3389" \
             -e LDAP_PORT="3389" \
@@ -392,6 +394,7 @@ jobs:
       - name: Run multi-server configuration tests
         run: |
           docker exec \
+            -e LDAP_MCP_REQUIRE_LIVE=1 \
             -e LDAP_SERVERS_CONFIG=/tmp/tests-multi-local-servers.json \
             -e LDAP_BIND_PASSWORD=TestPassword123 \
             -e LDAP_TEST_MIXED_LOCAL=1 \

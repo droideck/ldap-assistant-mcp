@@ -16,6 +16,12 @@ This is the same subset CI's fast job runs, and it should always pass on a
 fresh checkout. A bare `pytest` without the containers below will fail the
 `live` tests with connection errors — that's expected, not a bug.
 
+CI sets `LDAP_MCP_REQUIRE_LIVE=1` in the remote, local, and mixed live jobs.
+With this flag, pytest fails during collection if `LDAP_SERVERS_CONFIG` is
+unset or does not name a file. Use `-m replication` to select the live
+replication diagnostics. The offline integration job supplies its instance
+through the offline environment settings.
+
 ## Full Suite (with containers)
 
 Run everything, including `live` tests, with a single command:

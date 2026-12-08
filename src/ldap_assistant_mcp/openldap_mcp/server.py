@@ -133,6 +133,7 @@ class OpenLDAPMCP(LDAPAssistantMCP):
             )
 
         conn = ldap.initialize(config.ldap_url)
+        conn.set_option(ldap.OPT_REFERRALS, 0)
         conn.set_option(ldap.OPT_NETWORK_TIMEOUT, 10.0)
 
         if config.use_ssl:

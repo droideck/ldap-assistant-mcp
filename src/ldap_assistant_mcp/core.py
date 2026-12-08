@@ -54,6 +54,15 @@ class InvalidBoolean(ValueError):
         )
 
 
+class UnsupportedLDAPSocketURL(ValueError):
+    def __init__(self):
+        super().__init__(
+            "Remove the ldapi:// URL. For an instance's local socket, set "
+            "use_ldapi=true, is_local=true and serverid in the inventory, "
+            "or LDAP_USE_LDAPI=true, LDAP_IS_LOCAL=true and LDAP_SERVERID in the environment."
+        )
+
+
 def parse_strict_bool(value: Any, field: str) -> bool:
     """Parse a boolean configuration value strictly.
 
@@ -547,9 +556,8 @@ class LDAPServerConfig:
         Create a server config from environment variables.
 
         Supported variables:
-            LDAP_URL: Full ldap://, ldaps://, or ldapi:// URL. The URL scheme
-                is authoritative: any other scheme raises, and a conflicting
-                LDAP_USE_SSL raises instead of being silently reconciled.
+            LDAP_URL: Full ldap:// or ldaps:// URL. A conflicting LDAP_USE_SSL
+                raises. For a local socket use the LDAPI instance settings below.
             LDAP_HOSTNAME: Hostname or IP address
             LDAP_PORT: Port number
             LDAP_USE_SSL: true/false to enable LDAPS (StartTLS is not yet
@@ -599,30 +607,28 @@ class LDAPServerConfig:
 
         if url:
             parsed = urlparse(url)
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError("LDAP_URL must not contain credentials. Configure bind credentials separately.")
             scheme = (parsed.scheme or "").lower()
-            if scheme not in ("ldap", "ldaps", "ldapi"):
+            if scheme == "ldapi":
+                raise UnsupportedLDAPSocketURL()
+            if scheme not in ("ldap", "ldaps"):
                 raise ValueError(
                     f"Unsupported scheme {parsed.scheme!r} in LDAP_URL {url!r}. "
-                    "Supported schemes: ldap://, ldaps://, ldapi:// "
+                    "Supported schemes: ldap:// and ldaps:// "
                     "(StartTLS is not yet supported)."
                 )
-            if scheme == "ldapi":
-                if explicit_use_ssl:
-                    raise ValueError(
-                        f"LDAP_USE_SSL=true conflicts with the ldapi:// LDAP_URL "
-                        f"{url!r} — LDAPI is a Unix socket and does not use TLS."
-                    )
-                use_ssl = False
-            else:
-                use_ssl = scheme == "ldaps"
-                if explicit_use_ssl is not None and explicit_use_ssl != use_ssl:
-                    raise ValueError(
-                        f"LDAP_USE_SSL={use_ssl_env!r} conflicts with the "
-                        f"{scheme}:// scheme of LDAP_URL {url!r}. The URL is "
-                        "authoritative — unset LDAP_USE_SSL or make it match "
-                        "(ldap:// = false, ldaps:// = true)."
-                    )
-            hostname = parsed.hostname or hostname or "localhost"
+            use_ssl = scheme == "ldaps"
+            if explicit_use_ssl is not None and explicit_use_ssl != use_ssl:
+                raise ValueError(
+                    f"LDAP_USE_SSL={use_ssl_env!r} conflicts with the "
+                    f"{scheme}:// scheme of LDAP_URL {url!r}. The URL is "
+                    "authoritative — unset LDAP_USE_SSL or make it match "
+                    "(ldap:// = false, ldaps:// = true)."
+                )
+            if not parsed.hostname:
+                raise ValueError("LDAP_URL must include a hostname.")
+            hostname = parsed.hostname
             port = parsed.port or (636 if use_ssl else 389)
         else:
             hostname = hostname or "localhost"

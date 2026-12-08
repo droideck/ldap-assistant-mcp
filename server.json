@@ -23,9 +23,100 @@
         {
           "name": "LDAP_SERVERS_CONFIG",
           "description": "Absolute path to the servers.json file describing the LDAP servers, offline instances, or SOS-report archives to analyze",
-          "isRequired": true,
+          "isRequired": false,
           "isSecret": false,
           "format": "filepath"
+        },
+        {
+          "name": "LDAP_PROVIDER",
+          "description": "Provider name. Defaults to dirsrv. OpenLDAP requires the experimental opt-in."
+        },
+        {
+          "name": "LDAP_MCP_EXPERIMENTAL_OPENLDAP",
+          "description": "Enable the experimental two-tool OpenLDAP provider."
+        },
+        {
+          "name": "LDAP_URL",
+          "description": "Full ldap:// or ldaps:// URL for an environment-configured server."
+        },
+        {
+          "name": "LDAP_HOSTNAME",
+          "description": "Single-server hostname when LDAP_URL is unset."
+        },
+        {
+          "name": "LDAP_PORT",
+          "description": "Single-server TCP port when LDAP_URL is unset."
+        },
+        {
+          "name": "LDAP_USE_SSL",
+          "description": "Use LDAPS for a single-server connection."
+        },
+        {
+          "name": "LDAP_TLS_VERIFY",
+          "description": "Verify the LDAPS server certificate. Defaults to true."
+        },
+        {
+          "name": "LDAP_ALLOW_INSECURE_PLAINTEXT",
+          "description": "Permit a remote plaintext SIMPLE bind for an isolated lab."
+        },
+        {
+          "name": "LDAP_BASE_DN",
+          "description": "Base DN for a single-server directory."
+        },
+        {
+          "name": "LDAP_BIND_DN",
+          "description": "Distinguished name for a SIMPLE bind.",
+          "isSecret": true
+        },
+        {
+          "name": "LDAP_BIND_PASSWORD",
+          "description": "Bind password. Set only one password source.",
+          "isSecret": true
+        },
+        {
+          "name": "LDAP_BIND_PASSWORD_FILE",
+          "description": "Path to an owner-only file containing the bind password.",
+          "format": "filepath"
+        },
+        {
+          "name": "LDAP_AUTH_METHOD",
+          "description": "Authentication method for the environment-configured server."
+        },
+        {
+          "name": "LDAP_IS_LOCAL",
+          "description": "Enable local instance filesystem access."
+        },
+        {
+          "name": "LDAP_SERVERID",
+          "description": "Local 389 DS instance identifier."
+        },
+        {
+          "name": "LDAP_USE_LDAPI",
+          "description": "Use the local instance socket with LDAP_IS_LOCAL and LDAP_SERVERID."
+        },
+        {
+          "name": "LDAP_IS_OFFLINE",
+          "description": "Analyze a stopped local 389 DS instance."
+        },
+        {
+          "name": "LDAP_CONNECT_TIMEOUT",
+          "description": "LDAP connection timeout in seconds."
+        },
+        {
+          "name": "LDAP_MCP_EXPOSE_SENSITIVE_DATA",
+          "description": "Expose sensitive diagnostic data. Defaults to false."
+        },
+        {
+          "name": "LDAP_MCP_DEBUG",
+          "description": "Enable debug logging."
+        },
+        {
+          "name": "LDAP_MCP_TOOL_TIMEOUT",
+          "description": "Default tool timeout in seconds."
+        },
+        {
+          "name": "LDAP_MCP_MAX_TOOL_TIMEOUT",
+          "description": "Maximum tool timeout in seconds."
         },
         {
           "name": "LDAP_MCP_METRICS_ENABLED",

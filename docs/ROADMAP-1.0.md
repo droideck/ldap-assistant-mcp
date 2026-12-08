@@ -97,7 +97,10 @@ deprecations warn for at least one minor release before removal; removals only a
 
 ### 4.1 — 0.6.0 "Truthful hardening" (~1–2 focused weeks)
 
-Ships the six unreleased commits. Pre-tag checklist:
+The December review covered all 17 commits from `v0.5.0` through `42d9d71`
+and the pending transport and replication changes. Regression checks cover
+explicit URLs missing a host, absent TLS settings in case evidence,
+supplier-reported update errors, and missing live CI inventories.
 
 - [ ] **Structured review pass** over the six substantive unreleased commits (`7a4d668`,
       `c36eb13`, `9aba74c`, `73a569a`, `5017fd9`, `7037137`, oldest first), focused on the three breaking behaviors, all
@@ -117,15 +120,14 @@ Ships the six unreleased commits. Pre-tag checklist:
       `openldap_mcp/TOOLS.md` (remove the `servers.json` instructions the provider ignores;
       document the experimental gate), `docs/DEVELOPMENT.md` architecture tree,
       `docs/TESTING.md` counts/jobs, `docs/RELEASE.md` stale `server.json` wording.
-- [ ] **`server.json`**: declare the full env-var surface (all ~23, secrets marked), validate
-      against the registry schema.
+- [x] **Registry manifest** declares all 26 runtime environment variables, marks bind credentials as secret, and validates against the registry schema.
 - [ ] **Release-engineering**: extend `scripts/check-version-consistency.py` to the README
       badge; resolve or re-affirm the fastmcp constraint drift warning (`fastmcp.json` `<3`
       vs pyproject `<4`) — decision belongs to the 0.7 fastmcp strategy item, so at minimum
       align the two files.
 - [ ] **Merge `origin/docker-podman-fix`** (podman support + script hardening + script
       regression tests) — the release gate runs these scripts.
-- [ ] **Marker hygiene**: register `replication`, `tls`, `e2e`, `eval_llm`, `openldap` markers
+- [x] **Marker hygiene**: register `replication`, `tls`, `e2e`, `eval_llm`, `openldap` markers
       + `--strict-markers`; add `live` (+`replication`) to `test_replication.py`; add
       `LDAP_MCP_REQUIRE_LIVE=1` fail-loud behavior to CI live jobs so missing
       `LDAP_SERVERS_CONFIG` fails instead of silently skipping; meta-test asserting every
@@ -449,6 +451,8 @@ class.
   bounded follow-up when the evidence does not support continuing.
 
 ## Revision log
+
+- **2026-12-08** — Recorded 0.6.0 review coverage, registry validation and live test collection checks.
 
 - **2026-11-06** — Added the optional local metrics pilot track. This is
   separate from LLM scenario calibration and does not change release gates.

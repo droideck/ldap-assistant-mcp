@@ -252,10 +252,19 @@ class TestFirstLookOffline:
         assert data["overall_health"] == "unknown"
         assert any(g["probe"] == "fs_checks" for g in data["evidence_gaps"])
 
+    async def test_offline_missing_tls_setting_is_unknown(self, offline_server, tmp_path):
+        dse = tmp_path / "dse.ldif"
+        dse.write_text("dn: cn=config\ncn: config\n\n")
+        with patch.object(health, "FSChecks", FakeCleanFSChecks):
+            data = await self._run(offline_server, dse)
+        assert data["overall_health"] == "unknown"
+        assert data["evidence_status"] == "partial"
+        assert any("nsslapd-security" in gap["error"] for gap in data["evidence_gaps"])
+
     async def test_offline_complete_evidence_reports_healthy(self, offline_server, tmp_path):
         """Positive control: clean offline probes stay healthy."""
         dse = tmp_path / "dse.ldif"
-        dse.write_text("dn: cn=config\ncn: config\n\n")
+        dse.write_text("dn: cn=config\ncn: config\nnsslapd-security: on\n\n")
         with patch.object(health, "FSChecks", FakeCleanFSChecks):
             data = await self._run(offline_server, dse)
         assert data["overall_health"] == "healthy"

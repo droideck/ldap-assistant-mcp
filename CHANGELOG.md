@@ -20,9 +20,13 @@ Highlights:
   Use `get_capabilities(server_name=..., check_reachability=True)` for one active
   probe, `doctor --connect --server ALIAS` on the CLI, and
   `ldap://{server_name}/config` for a named configuration resource.
-  In multi-source sessions, replication tools report consumer state as unknown
-  when measuring it would open a second connection with supplier credentials.
+  Replication tools report supplier-side agreement status and leave consumer
+  lag unknown. The healthcheck skips lib389's consumer agreement probe.
   Single-source defaults and archive-only batch collection remain available.
+
+### Archive slow-search investigations
+
+- `investigate_slow_searches` and the `slow-searches` CLI summarize timed operations from archive logs. The packaged Goose recipe exposes the investigation through a one-tool archive profile.
 
 ### Optional local metrics
 - Disabled-by-default JSONL activity collection for 389 DS tools, with bounded
@@ -37,8 +41,8 @@ Highlights:
   work with that client on the 389 DS 2.4.6 CI image. lib389 3.3.1 requires
   a newer server configuration layout and fails before the local bind.
 - Replication status, lag, and agreement diagnostics distinguish unreadable
-  evidence from an observed empty result. A failed consumer status read
-  reports unknown lag. An observed replication error still reports critical.
+  evidence from an observed empty result. Supplier-reported errors remain
+  critical even when consumer lag is unknown.
 - Diagnostic summaries (`first_look`, `run_healthcheck`, `get_performance_summary`,
   `list_replication_conflicts`, `analyze_index_configuration`, `validate_configuration`)
   can no longer report healthy/OK/no-conflicts when a required probe failed;
@@ -62,9 +66,11 @@ Highlights:
   arbitrary-TLD hostnames, spaced DNs, bare system paths; stderr log
   records sanitized in privacy mode; endpoint details demoted to DEBUG logs
 - Remote SIMPLE bind over plaintext `ldap://` refused by default
-  (`allow_insecure_plaintext` lab escape hatch); strict config parsing
-  (booleans, URL schemes, conflicts, duplicates, unknown keys, empty
-  explicit configs all fail startup); OpenLDAP honors `tls_verify`
+  even when local file access is enabled. LDAP referral chasing is disabled.
+  The `allow_insecure_plaintext` override is available for isolated labs.
+- Strict config parsing rejects invalid booleans, unsupported URL schemes,
+  conflicts, duplicates, unknown keys, and empty explicit inventories.
+  OpenLDAP honors `tls_verify`.
 - `bind_password_env` / `bind_password_file` secret indirection; configs
   never serialize secrets; world-readable configs with inline passwords
   refused; per-instance sanitizer scope with thread-safe caches
@@ -95,8 +101,10 @@ Highlights:
 - The stdio server requires FastMCP 3.4.2 or later in the 3.x series. Update existing FastMCP 2.x environments before starting it.
 - Config typos, unknown keys, URL/use_ssl conflicts, and empty explicit
   configs that previously loaded silently now fail startup
-- Remote plaintext SIMPLE binds require `ldaps://`, `ldapi://`, or the
-  explicit `allow_insecure_plaintext: true` lab flag
+- Use `ldaps://` for SIMPLE binds to non-loopback hosts, including entries
+  with `is_local=true`. For local sockets, omit the `ldapi://` URL and set
+  `use_ldapi=true`, `is_local=true`, and `serverid`. The plaintext override
+  remains available for isolated labs.
 - A group/other-readable servers.json containing an inline `bind_password`
   now fails startup (chmod 600)
 

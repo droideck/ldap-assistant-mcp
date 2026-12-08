@@ -23,7 +23,8 @@ from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from ldap_assistant_mcp.dirsrv_mcp.connection import is_archive_server, is_local_server, is_offline_or_archive
-from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import find_child_dns, get_dse_ldif_path
+from ldap_assistant_mcp.dirsrv_mcp.tools.dse_utils import dse_security_enabled, find_child_dns, get_dse_ldif_path
+from ldap_assistant_mcp.dirsrv_mcp.tools.replication import supplier_agreement_status
 from ldap_assistant_mcp.dirsrv_mcp.tools.error_utils import format_error_message, format_tool_error
 from ldap_assistant_mcp.lib.disk_utils import parse_dsdisk_entry
 from ldap_assistant_mcp.lib.result_formatter import Severity, format_finding
@@ -485,12 +486,14 @@ def _check_server_health_offline(
         version = dse.get("cn=config", "nsslapd-versionstring", single=True)
         port = dse.get("cn=config", "nsslapd-port", single=True)
         secure_port = dse.get("cn=config", "nsslapd-secureport", single=True)
-        security = dse.get("cn=config", "nsslapd-security", single=True)
+        security_enabled = dse_security_enabled(dse)
 
         metrics["version"] = version
         metrics["port"] = port
         metrics["secure_port"] = secure_port
-        metrics["security_enabled"] = security == "on" if security else False
+        metrics["security_enabled"] = security_enabled
+        if security_enabled is None:
+            metrics["dse_error"] = "TLS configuration could not be determined from nsslapd-security."
 
         ldbm_dn = "cn=ldbm database,cn=plugins,cn=config"
         backend_dns = _find_child_dns(dse, ldbm_dn)
@@ -1067,7 +1070,8 @@ def register_health_tools(mcp: DirSrvMCP) -> None:
                     checks_skipped.append(check_id)
                     continue
 
-                if len(mcp.server_configs) > 1 and uid == "replication" and _match_check_pattern("agmts_status", spec_name):
+                # lib389's agreement lint binds to consumers with supplier credentials.
+                if uid == "replication" and _match_check_pattern("agmts_status", spec_name):
                     checks_skipped.append(check_id)
                     peer_checks_skipped.append(check_id)
                     continue
@@ -1286,7 +1290,7 @@ def _check_replication_health(
                 for agmt in agreements.list():
                     agmt_name = agmt.get_attr_val_utf8("cn")
                     consumer = agmt.get_attr_val_utf8("nsDS5ReplicaHost")
-                    last_result = agmt.get_attr_val_utf8("nsds5replicaLastUpdateStatus") or ""
+                    status = supplier_agreement_status(agmt)
 
                     agmt_info = {
                         "name": agmt_name,
@@ -1295,28 +1299,21 @@ def _check_replication_health(
                     }
                     metrics["replication"]["agreements"].append(agmt_info)
 
-                    # Check for replication errors
-                    if last_result:
-                        # Error status typically starts with "Error" or has non-zero code
-                        # Note: "Error (0)" means success - error code 0 = no error
-                        last_result_lower = last_result.lower()
-                        is_error = (
-                            ("error" in last_result_lower and not last_result_lower.startswith("error (0)")) or
-                            last_result.startswith("(-") or
-                            (last_result.startswith("(") and not last_result.startswith("(0)"))
-                        )
-                        if is_error:
-                            findings.append(
-                                format_finding(
-                                    title=f"Replication Error: {agmt_name}",
-                                    severity=Severity.HIGH,
-                                    impact=f"Replication to {consumer} for {suffix} is failing",
-                                    details=f"Last status: {last_result}",
-                                    remediation="Check network connectivity and consumer server status",
-                                    server=server_name,
-                                    metadata={"agreement": agmt_name, "consumer": consumer},
-                                )
+                    state = status["state"]
+                    if state == "unknown":
+                        metrics["replication"]["incomplete"] = True
+                    elif state in ("red", "amber"):
+                        findings.append(
+                            format_finding(
+                                title=f"Replication {'Error' if state == 'red' else 'Warning'}: {agmt_name}",
+                                severity=Severity.HIGH if state == "red" else Severity.MEDIUM,
+                                impact="The supplier reported an agreement update problem",
+                                details=status["reason"],
+                                remediation="Check agreement status and server logs",
+                                server=server_name,
+                                metadata={"agreement": agmt_name, "consumer": consumer},
                             )
+                        )
 
             except Exception as e:
                 mcp.logger.debug("Error checking replica %s: %s", replica, e)

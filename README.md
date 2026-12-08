@@ -140,7 +140,7 @@ Create a `servers.json` with your LDAP server(s). **Note:** the `name` field is 
 
 Tools that need a live connection tell you so — the error names the tools that *do* work in that server's mode, so the investigation continues instead of dead-ending.
 
-**Remote LDAPS certificate verification:** remote `ldaps://` servers verify the server certificate by default (`"tls_verify": true`, or the `LDAP_TLS_VERIFY` environment variable for env-based config). To connect to a server with a self-signed or otherwise untrusted certificate, set `"tls_verify": false` on that server entry — this disables certificate verification entirely, so use it only for trusted lab environments. Local instances (`is_local: true`) instead use the instance's own NSS certificate directory.
+Remote `ldaps://` connections verify certificates by default (`"tls_verify": true`, or `LDAP_TLS_VERIFY` for environment-based config). Local instances connecting over loopback retain lib389's certificate policy. Local file access does not exempt a non-loopback endpoint from transport checks. Use `"tls_verify": false` only in isolated labs.
 
 After editing the client config or `servers.json`, restart your MCP client, then verify: ask *"Which LDAP servers are configured?"*
 
@@ -202,7 +202,7 @@ When privacy mode is enabled (default):
 | Group | Tools | Highlights |
 |-------|-------|-----------|
 | Health | `first_look`, `run_healthcheck`, `list_healthchecks`, `server_health` | Multi-server overview; full `dsctl healthcheck` equivalent |
-| Replication | `get_replication_status`, `get_replication_topology`, `check_replication_lag`, `list_replication_conflicts`, `get_agreement_status` | RUV/CSN analysis, topology mapping, conflict entries |
+| Replication | `get_replication_status`, `get_replication_topology`, `check_replication_lag`, `list_replication_conflicts`, `get_agreement_status` | RUV, supplier update status, topology and conflicts. Consumer lag remains unknown |
 | Performance | `get_performance_summary`, cache/connection/operation/thread/resource statistics | Bottleneck detection and tuning recommendations |
 | Indexes | `list_indexes`, `analyze_index_configuration`, `find_unindexed_searches` | Access-log-driven unindexed search hunting |
 | Configuration | `get_server_configuration`, `compare_server_configurations`, `list_plugins`, `get_backend_configuration` | Live **and** offline (dse.ldif) paths |
@@ -231,13 +231,13 @@ Single-server fallback (used only when `LDAP_SERVERS_CONFIG` is not set):
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `LDAP_URL` | – | Full LDAP URL (alternative to hostname/port/SSL vars) |
+| `LDAP_URL` | – | Full `ldap://` or `ldaps://` URL (alternative to hostname/port/SSL vars) |
 | `LDAP_HOSTNAME` / `LDAP_PORT` / `LDAP_USE_SSL` | `localhost` / `389` / `false` | Connection parameters |
 | `LDAP_BASE_DN` | – | Default search base |
 | `LDAP_BIND_DN` / `LDAP_BIND_PASSWORD` | `cn=Directory Manager` / – | Bind credentials (no default password) |
 | `LDAP_AUTH_METHOD` | `simple` | `simple` or `anonymous` (the only implemented binds; LDAPI/SASL EXTERNAL is selected via `LDAP_USE_LDAPI`, not here) |
 | `LDAP_IS_LOCAL` / `LDAP_SERVERID` | `false` / – | Enable local-instance features (logs, disk, certs) |
-| `LDAP_USE_LDAPI` | `false` | Connect over the LDAPI unix socket |
+| `LDAP_USE_LDAPI` | `false` | Connect over the local Unix socket. Set `LDAP_IS_LOCAL=true` and `LDAP_SERVERID`, and omit `LDAP_URL`. |
 | `LDAP_IS_OFFLINE` | `false` | Treat the local instance as stopped (offline mode) |
 | `LDAP_TLS_VERIFY` | `true` | Verify the server certificate on remote `ldaps://` connections (set `false` only for trusted labs) |
 

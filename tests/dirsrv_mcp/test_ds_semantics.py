@@ -4,10 +4,7 @@ Covers:
 
 - Archive replica roles derive from nsDS5ReplicaType AND nsDS5Flags
   (type=2/flags=0 is a consumer, not a hub).
-- An agreement still catching up ("Replication still in progress")
-  is not synchronized and must not be counted in in_sync_count.
-- lib389 contacts the consumer with the supplier's credentials; a
-  credential rejection means consumer status is UNKNOWN, not an error.
+- Agreement diagnostics use supplier-side evidence and leave consumer lag unknown.
 - Topology SPOF/orphan analysis reasons over actual agreement
   edges, and reports UNKNOWN when agreement collection failed.
 - Index recommendations carry basis/risk metadata and
@@ -28,11 +25,9 @@ import os
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
-import ldap
 import pytest
 from fastmcp import Client
 from lib389._constants import ReplicaRole
-from lib389.agreement import Agreement
 from lib389.properties import AGMT_UPDATE_STATUS, AGMT_UPDATE_STATUS_JSON
 
 import ldap_assistant_mcp.dirsrv_mcp.tools.health as health
@@ -184,44 +179,17 @@ class TestArchiveReplicaRoles:
 
 
 # ---------------------------------------------------------------------------
-# check_replication_lag: catch-up and credential-failure semantics
+# Replication diagnostics stay on the selected supplier
 # ---------------------------------------------------------------------------
 
 
-IN_SYNC_STATUS = {
-    "msg": "In Synchronization",
-    "agmt_maxcsn": "5f000001000000010000",
-    "con_maxcsn": "5f000001000000010000",
-    "state": "green",
-    "reason": "In sync",
-}
-
-CATCHING_UP_STATUS = {
-    "msg": "Not in Synchronization",
-    "agmt_maxcsn": "5f110002000000010000",
-    "con_maxcsn": "5f000001000000010000",
-    "state": "green",
-    "reason": "Replication still in progress",
-}
-
-
-def _lag_agmt_mock(
-    name="agmt-to-b",
-    host="consumer1.example.com",
-    port="389",
-    status=None,
-    status_exc=None,
-):
+def _lag_agmt_mock(name="agmt-to-b", host="consumer1.example.com", port="389"):
     agmt = MagicMock()
     agmt.get_attr_val_utf8.side_effect = lambda attr: {
         "cn": name,
         "nsDS5ReplicaHost": host,
         "nsDS5ReplicaPort": port,
     }.get(attr)
-    if status_exc is not None:
-        agmt.get_agmt_status.side_effect = status_exc
-    else:
-        agmt.get_agmt_status.return_value = json.dumps(status or IN_SYNC_STATUS)
     return agmt
 
 
@@ -256,19 +224,22 @@ def test_replica_read_failure_differs_from_empty_agreements(dirsrv_server, name,
         assert data["summary"].startswith("UNKNOWN")
 
 
-def test_selected_supplier_does_not_probe_consumer(two_supplier_mcp):
+@pytest.mark.parametrize("fixture", ["dirsrv_server", "two_supplier_mcp"])
+def test_selected_supplier_does_not_probe_consumer(request, fixture):
     from ldap_assistant_mcp.dirsrv_mcp.tools.capabilities import registered_tools
 
+    server = request.getfixturevalue(fixture)
+    supplier = server.default_server
     agmt = _lag_agmt_mock()
     replica = _supplier_replica_mock(agmts=[agmt])
     replica.get_rid.return_value = "1"
     replica.get_ruv.return_value.format_ruv.return_value = {"ruvs": []}
     replica.get_suffix.return_value = SUFFIX
-    tools = {t.name: t.fn for t in registered_tools(two_supplier_mcp)}
-    with patch.object(replication, "Replicas") as replicas, patch.object(two_supplier_mcp.connection_manager, "connect"):
+    tools = {t.name: t.fn for t in registered_tools(server)}
+    with patch.object(replication, "Replicas") as replicas, patch.object(server.connection_manager, "connect"):
         replicas.return_value.list.return_value = [replica]
         for name in ("check_replication_lag", "get_agreement_status", "get_replication_status"):
-            data = tools[name](server_name="s1")
+            data = tools[name](server_name=supplier)
             agmt.get_agmt_status.assert_not_called()
             assert data["evidence_status"] == "partial"
             assert not data["summary"].startswith("HEALTHY")
@@ -276,7 +247,7 @@ def test_selected_supplier_does_not_probe_consumer(two_supplier_mcp):
         lint = MagicMock(return_value=[])
         targets = {"replication": {"checks": {"agmts_status": lint}}}
         with patch("ldap_assistant_mcp.dirsrv_mcp.tools.health._list_check_targets", return_value=targets):
-            data = tools["run_healthcheck"](server_name="s1", checks=["replication:agmts_status"])
+            data = tools["run_healthcheck"](server_name=supplier, checks=["replication:agmts_status"])
         lint.assert_not_called()
         assert data["evidence_status"] == "unavailable"
 
@@ -287,9 +258,12 @@ def test_selected_supplier_does_not_probe_consumer(two_supplier_mcp):
     (None, "Error (3) Can't acquire busy replica", False),
     ({"state": "green", "message": "Update succeeded"}, None, False),
 ])
-async def test_supplier_state_with_unqueried_consumer(dirsrv_server, update, legacy, critical):
-    archive = LDAPServerConfig(name="report", hostname="localhost", is_archive=True)
-    server = DirSrvMCP(servers=[*dirsrv_server.server_configs.values(), archive], include_env_fallback=False)
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_supplier_state_with_unqueried_consumer(dirsrv_server, update, legacy, critical, mixed):
+    server = dirsrv_server
+    if mixed:
+        archive = LDAPServerConfig(name="report", hostname="localhost", is_archive=True)
+        server = DirSrvMCP(servers=[*dirsrv_server.server_configs.values(), archive], include_env_fallback=False)
     supplier = dirsrv_server.default_server
     agmt = _lag_agmt_mock()
     get_attr = agmt.get_attr_val_utf8.side_effect
@@ -311,12 +285,18 @@ async def test_supplier_state_with_unqueried_consumer(dirsrv_server, update, leg
                     assert data["agreements"][0]["status"]["msg"] == "Unknown"
                 if tool == "check_replication_lag":
                     assert data["lag_data"][0]["lag_status"] == ("error" if critical else "unknown")
+        with patch.object(health, "Replicas", return_value=replicas.return_value):
+            findings, metrics = [], {}
+            health._check_replication_health(server, connect.return_value, supplier, findings, metrics)
+        assert any(f["severity"] == "high" for f in findings) == critical
+        if legacy and "busy" in legacy:
+            assert metrics["replication"]["incomplete"]
         assert all(call.args == (supplier,) for call in connect.call_args_list)
     agmt.get_agmt_status.assert_not_called()
     agmt.get_consumer_maxcsn.assert_not_called()
 
 
-class TestLagCatchingUpNotInSync:
+class TestSupplierAgreementEvidence:
     async def _run(self, server, replicas_list, args=None):
         replicas = MagicMock()
         replicas.list.return_value = replicas_list
@@ -326,100 +306,29 @@ class TestLagCatchingUpNotInSync:
                 result = await client.call_tool("check_replication_lag", args or {})
                 return result.data
 
-    async def test_catching_up_is_not_in_sync(self, dirsrv_server):
-        """An agreement reporting 'Replication still in progress' is not in sync."""
-        data = await self._run(
-            dirsrv_server,
-            [_supplier_replica_mock(agmts=[_lag_agmt_mock(status=CATCHING_UP_STATUS)])],
-        )
-        assert data["in_sync_count"] == 0
-        assert data["catching_up_count"] == 1
-        assert not data["summary"].startswith("HEALTHY")
-        assert "catching up" in data["summary"]
-        assert data["lag_data"][0]["lag_status"] == "syncing"
-
-    @pytest.mark.parametrize("consumer", [ldap.INVALID_CREDENTIALS(), "Unavailable"])
-    async def test_lib389_missing_consumer_csn_is_unknown(self, dirsrv_server, consumer):
+    async def test_unreadable_supplier_status_is_unknown(self, dirsrv_server):
         agmt = _lag_agmt_mock()
-        agmt.get_agmt_maxcsn.return_value = IN_SYNC_STATUS["agmt_maxcsn"]
-        agmt.get_attr_val_utf8_l.side_effect = lambda key: (
-            json.dumps({"state": "green", "message": "Last update succeeded"})
-            if key == AGMT_UPDATE_STATUS_JSON else None
+        get_attr = agmt.get_attr_val_utf8.side_effect
+
+        def read_attribute(key):
+            if key == AGMT_UPDATE_STATUS_JSON:
+                raise PermissionError("fixture status unavailable")
+            return get_attr(key)
+
+        agmt.get_attr_val_utf8.side_effect = read_attribute
+        data = await self._run(
+            dirsrv_server,
+            [_supplier_replica_mock(agmts=[agmt])],
         )
-        if isinstance(consumer, Exception):
-            agmt.get_consumer_maxcsn.side_effect = consumer
-        else:
-            agmt.get_consumer_maxcsn.return_value = consumer
-        agmt.get_agmt_status.side_effect = lambda **kwargs: Agreement.get_agmt_status(agmt, **kwargs)
-        data = await self._run(dirsrv_server, [_supplier_replica_mock(agmts=[agmt])])
-        assert data["unknown_count"] == 1 and data["lagging_count"] == 0
-        assert data["summary"].startswith("UNKNOWN")
+        assert data["error_count"] == 0
+        assert data["unknown_count"] == 1
         assert data["lag_data"][0]["lag_status"] == "unknown"
-        agmt.get_consumer_maxcsn.assert_called_once()
-
-    async def test_mixed_states_summary_separates_counts(self, dirsrv_server):
-        data = await self._run(
-            dirsrv_server,
-            [
-                _supplier_replica_mock(
-                    agmts=[
-                        _lag_agmt_mock(name="a1", status=IN_SYNC_STATUS),
-                        _lag_agmt_mock(name="a2", status=CATCHING_UP_STATUS),
-                    ]
-                )
-            ],
-        )
-        assert data["in_sync_count"] == 1
-        assert data["catching_up_count"] == 1
-        assert "1 synchronized, 1 catching up" in data["summary"]
-
-    async def test_all_synchronized_still_healthy(self, dirsrv_server):
-        """Positive control: only truly synchronized agreements read HEALTHY."""
-        data = await self._run(
-            dirsrv_server,
-            [_supplier_replica_mock(agmts=[_lag_agmt_mock(status=IN_SYNC_STATUS)])],
-        )
-        assert data["in_sync_count"] == 1
-        assert data["catching_up_count"] == 0
-        assert data["summary"].startswith("HEALTHY: All 1")
-
-    async def test_consumer_credential_failure_is_unknown(self, dirsrv_server):
-        """Consumer rejecting supplier credentials -> status unknown."""
-        data = await self._run(
-            dirsrv_server,
-            [
-                _supplier_replica_mock(
-                    agmts=[_lag_agmt_mock(status_exc=ldap.INVALID_CREDENTIALS())]
-                )
-            ],
-        )
-        entry = data["lag_data"][0]
-        assert entry["lag_status"] == "unknown"
-        assert entry["status"] == "unknown"
-        assert entry["reason"] == replication.CONSUMER_STATUS_UNKNOWN_REASON
-        assert data["unknown_count"] == 1
-        assert data["error_count"] == 0
-        assert data["summary"].startswith("UNKNOWN")
-        assert "supplier credentials" in data["summary"]
-
-    async def test_unreadable_consumer_status_is_unknown(self, dirsrv_server):
-        data = await self._run(
-            dirsrv_server,
-            [
-                _supplier_replica_mock(
-                    agmts=[_lag_agmt_mock(status_exc=RuntimeError("boom"))]
-                )
-            ],
-        )
-        assert data["error_count"] == 0
-        assert data["unknown_count"] == 1
-        assert data["summary"].startswith("UNKNOWN")
-        assert data["failed_reads"] == ["consumer agreement status"]
+        assert data["failed_reads"] == ["supplier agreement status"]
 
     async def test_shape_compatibility(self, dirsrv_server):
         data = await self._run(
             dirsrv_server,
-            [_supplier_replica_mock(agmts=[_lag_agmt_mock(status=IN_SYNC_STATUS)])],
+            [_supplier_replica_mock(agmts=[_lag_agmt_mock()])],
         )
         for key in (
             "type", "server", "suffix_filter", "summary", "in_sync_count",
@@ -427,16 +336,6 @@ class TestLagCatchingUpNotInSync:
             "unknown_count", "lag_data", "findings",
         ):
             assert key in data, f"missing key {key}"
-
-
-class TestAgreementDetailsCredentialFailure:
-    def test_credential_failure_labeled_unknown(self):
-        """The same rule applies to _get_agreement_details (status/agreement tools)."""
-        agmt = _lag_agmt_mock(status_exc=ldap.INVALID_CREDENTIALS())
-        details = replication._get_agreement_details(agmt, _make_mcp())
-        assert details["status"]["state"] == "unknown"
-        assert details["status"]["reason"] == replication.CONSUMER_STATUS_UNKNOWN_REASON
-        assert details["status"]["consumer_reachable"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -1108,7 +1007,7 @@ class TestResultKeySanitization:
         assert "secret-host" not in entry["error"]
         assert sanitized["agreement_errors"][1]["suffix"] is None
 
-    def test_lag_credential_entry_is_sanitized(self):
+    def test_lag_read_error_is_sanitized(self):
         result = {
             "type": "replication_lag",
             "lag_data": [
@@ -1118,8 +1017,7 @@ class TestResultKeySanitization:
                     "consumer": "secret-host.example.com:389",
                     "status": "unknown",
                     "lag_status": "unknown",
-                    "reason": replication.CONSUMER_STATUS_UNKNOWN_REASON,
-                    "error": "INVALID_CREDENTIALS at secret-host.example.com",
+                    "error": "Supplier status unavailable at secret-host.example.com",
                 }
             ],
         }

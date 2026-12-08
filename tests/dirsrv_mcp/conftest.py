@@ -9,6 +9,7 @@ Following FastMCP testing patterns:
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +17,23 @@ import pytest
 from ldap_assistant_mcp.config.loader import load_config
 from ldap_assistant_mcp.dirsrv_mcp.server import DirSrvMCP
 from ldap_assistant_mcp.core import LDAPAuthMethod, LDAPServerConfig
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    """Catch missing integration prerequisites before marker deselection or skips."""
+    if os.environ.get("LDAP_MCP_REQUIRE_LIVE") == "1":
+        inventory = os.environ.get("LDAP_SERVERS_CONFIG")
+        if not inventory or not Path(inventory).is_file():
+            raise pytest.UsageError("Live CI requires an existing LDAP_SERVERS_CONFIG file.")
+
+    integration_fixtures = {
+        "dirsrv_multiserver", "dirsrv_anonymous_server", "local_dirsrv_server",
+        "local_multiserver_config", "offline_integration_server",
+    }
+    for item in items:
+        if integration_fixtures.intersection(item.fixturenames) and not item.get_closest_marker("live"):
+            raise pytest.UsageError(f"{item.nodeid} requires the live marker")
 
 
 @pytest.fixture(scope="session")

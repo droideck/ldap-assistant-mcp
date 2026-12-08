@@ -14,6 +14,7 @@ from ldap_assistant_mcp.core import (
     InvalidBoolean,
     LDAPAssistantMCP,
     LDAPServerConfig,
+    UnsupportedLDAPSocketURL,
     __version__,
     _env_flag,
 )
@@ -81,6 +82,8 @@ def create_server(
         return definition.cls(**init_kwargs)  # type: ignore[call-arg]
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
         # FastMCP can display exceptions raised by its configured factory.
+        if isinstance(exc.__cause__ or exc, UnsupportedLDAPSocketURL):
+            raise UnsupportedLDAPSocketURL() from None
         raise RuntimeError(_config_error_hint(exc)) from None
 
 
@@ -262,6 +265,8 @@ def _emit_doctor(report: Dict[str, Any], as_json: bool) -> None:
 def _config_error_hint(exc: Exception) -> str:
     """Describe inventory failures without echoing configuration or paths."""
     cause = exc.__cause__ or exc
+    if isinstance(cause, UnsupportedLDAPSocketURL):
+        return str(cause)
     if isinstance(cause, InvalidBoolean):
         return f"Invalid configuration. Set {cause.field} to true or false."
     if isinstance(cause, json.JSONDecodeError):
@@ -584,6 +589,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     if not args:
         try:
             server = create_server()
+        except UnsupportedLDAPSocketURL as exc:
+            print(f"MCP startup failed. {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
         except (OSError, ValueError, RuntimeError):
             print("MCP startup failed. Check the configured provider and inventory.", file=sys.stderr)
             raise SystemExit(1) from None
